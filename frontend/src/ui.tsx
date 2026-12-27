@@ -1,0 +1,249 @@
+import {
+  Baby, BookOpen, Car, Clapperboard, Coffee, Gift, HeartPulse, House, PawPrint, Plane,
+  ReceiptText, Shirt, ShoppingCart, Tag, TriangleAlert, Utensils, Wallet, X, type LucideIcon,
+} from "lucide-react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import type { Category } from "./api";
+import { groupDigits } from "./format";
+
+export const ICONS: Record<string, { icon: LucideIcon; label: string }> = {
+  utensils: { icon: Utensils, label: "Makan" },
+  cart: { icon: ShoppingCart, label: "Belanja" },
+  car: { icon: Car, label: "Kendaraan" },
+  home: { icon: House, label: "Rumah" },
+  receipt: { icon: ReceiptText, label: "Tagihan" },
+  heart: { icon: HeartPulse, label: "Kesehatan" },
+  film: { icon: Clapperboard, label: "Hiburan" },
+  tag: { icon: Tag, label: "Umum" },
+  baby: { icon: Baby, label: "Anak" },
+  book: { icon: BookOpen, label: "Pendidikan" },
+  coffee: { icon: Coffee, label: "Kopi" },
+  gift: { icon: Gift, label: "Hadiah" },
+  plane: { icon: Plane, label: "Liburan" },
+  shirt: { icon: Shirt, label: "Pakaian" },
+  paw: { icon: PawPrint, label: "Peliharaan" },
+  wallet: { icon: Wallet, label: "Keuangan" },
+};
+
+export const COLORS: Record<string, string> = {
+  peach: "Persik",
+  mint: "Mint",
+  sky: "Biru langit",
+  lilac: "Lila",
+  butter: "Mentega",
+  rose: "Mawar",
+  aqua: "Akua",
+  sand: "Pasir",
+};
+
+export function CategoryIcon({ category }: { category: Pick<Category, "icon" | "color"> }) {
+  const Icon = ICONS[category.icon]?.icon ?? Tag;
+  return (
+    <span className="chip" data-color={category.color} aria-hidden="true">
+      <Icon size={20} />
+    </span>
+  );
+}
+
+/** Share of a budget used. The state is always spelled out in text beside it. */
+export function Meter({ spent, budget, label }: { spent: number; budget: number; label: string }) {
+  const ratio = budget > 0 ? spent / budget : spent > 0 ? 1 : 0;
+  const state = spent > budget ? "over" : ratio >= 0.85 ? "near" : "ok";
+  return (
+    <div
+      className="meter"
+      data-state={state}
+      role="meter"
+      aria-label={label}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.min(100, Math.round(ratio * 100))}
+    >
+      <span style={{ transform: `scaleX(${Math.min(1, ratio)})` }} />
+    </div>
+  );
+}
+
+export function Dialog({
+  title,
+  busy,
+  onClose: close,
+  children,
+}: {
+  title: string;
+  busy: boolean;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  // Stay open while saving, so a failure is always shown next to what was typed.
+  const onClose = () => {
+    if (!busy) close();
+  };
+  useEffect(() => {
+    const dialog = ref.current!;
+    dialog.showModal();
+    dialog.querySelector<HTMLElement>("[data-autofocus]")?.focus();
+    return () => dialog.close();
+  }, []);
+  return (
+    <dialog
+      ref={ref}
+      aria-labelledby={titleId}
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+      onMouseDown={(event) => event.target === ref.current && onClose()}
+    >
+      <div className="dialog-body">
+        <header className="dialog-head">
+          <h2 id={titleId}>{title}</h2>
+          <button type="button" className="icon-button" onClick={onClose} disabled={busy} aria-label="Tutup">
+            <X size={20} aria-hidden="true" />
+          </button>
+        </header>
+        {children}
+      </div>
+    </dialog>
+  );
+}
+
+export function Field({
+  label,
+  hint,
+  children,
+}: {
+  label: string;
+  hint?: string;
+  children: ReactNode;
+}) {
+  return (
+    <label className="field">
+      <span>{label}</span>
+      {children}
+      {hint && <small>{hint}</small>}
+    </label>
+  );
+}
+
+export function MoneyInput({
+  value,
+  onChange,
+  autoFocus,
+}: {
+  value: number | null;
+  onChange: (value: number | null) => void;
+  autoFocus?: boolean;
+}) {
+  const ref = useRef<HTMLInputElement>(null);
+  const digitsAfterCaret = useRef(0);
+  const text = value === null ? "" : groupDigits(value);
+  const parse = (input: string) => {
+    const digits = input.replace(/\D/g, "").slice(0, 12);
+    onChange(digits ? Number(digits) : null);
+  };
+  // Adding separators moves the caret to the end; put it back between the same digits.
+  useLayoutEffect(() => {
+    if (document.activeElement !== ref.current) return;
+    let position = text.length;
+    for (let left = digitsAfterCaret.current; left > 0 && position > 0; position--)
+      if (/\d/.test(text[position - 1]!)) left--;
+    ref.current?.setSelectionRange(position, position);
+  }, [text]);
+  return (
+    <span className="money">
+      <span aria-hidden="true">Rp</span>
+      <input
+        inputMode="numeric"
+        autoComplete="off"
+        placeholder="0"
+        required
+        data-autofocus={autoFocus || undefined}
+        ref={ref}
+        value={text}
+        onChange={({ target }) => {
+          const after = target.value.slice(target.selectionStart ?? target.value.length);
+          digitsAfterCaret.current = after.replace(/\D/g, "").length;
+          parse(target.value);
+        }}
+        onPaste={(event) => {
+          // "Rp150.000,00" is 150 thousand: drop the cents, not just the separator.
+          event.preventDefault();
+          digitsAfterCaret.current = 0;
+          parse(event.clipboardData.getData("text").trim().replace(/[.,]\d{1,2}$/, ""));
+        }}
+      />
+    </span>
+  );
+}
+
+export function ErrorText({ error }: { error: Error | null }) {
+  if (!error) return null;
+  return (
+    <p className="error" role="alert">
+      <TriangleAlert size={16} aria-hidden="true" />
+      {error.message}
+    </p>
+  );
+}
+
+/** Asks once more in place, so a stray tap never deletes anything. */
+export function ConfirmButton({
+  label,
+  confirmLabel,
+  onConfirm,
+  disabled,
+}: {
+  label: string;
+  confirmLabel: string;
+  onConfirm: () => void;
+  disabled?: boolean;
+}) {
+  const [asking, setAsking] = useState(false);
+  return (
+    <button
+      type="button"
+      className="button danger"
+      disabled={disabled}
+      onBlur={() => setAsking(false)}
+      onClick={() => (asking ? onConfirm() : setAsking(true))}
+    >
+      {asking ? confirmLabel : label}
+    </button>
+  );
+}
+
+export function Form({ onSubmit, children }: { onSubmit: () => void; children: ReactNode }) {
+  return (
+    <form
+      onSubmit={(event: FormEvent) => {
+        event.preventDefault();
+        onSubmit();
+      }}
+    >
+      {children}
+    </form>
+  );
+}
+
+export function PageState({ error, retry }: { error: Error | null; retry: () => void }) {
+  if (!error)
+    return (
+      <div className="loading" role="status">
+        <span className="visually-hidden">Memuat…</span>
+        <i />
+        <i />
+        <i />
+      </div>
+    );
+  return (
+    <div className="empty">
+      <ErrorText error={error} />
+      <button type="button" className="button" onClick={retry}>
+        Coba lagi
+      </button>
+    </div>
+  );
+}
