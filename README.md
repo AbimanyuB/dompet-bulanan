@@ -1,5 +1,7 @@
 # Cukup
 
+**Live:** https://cukup-livid.vercel.app (hanya akun terdaftar yang bisa masuk)
+
 Aplikasi budgeting bulanan untuk dipakai bersama di desktop dan mobile. Susun budget per kategori, catat pengeluaran, lihat sisa uang, lalu dapatkan rekomendasi budget untuk bulan berikutnya.
 
 | Terang | Gelap |
@@ -120,7 +122,7 @@ Set `TEST_DATABASE_URL` untuk menjalankan test di PostgreSQL. Pakai database kos
 ## Deploy ke Vercel
 
 1. Import repo ini di [vercel.com/new](https://vercel.com/new), atau jalankan `npx vercel` dari root repo. `vercel.json` sudah mengatur kedua service.
-2. Di tab **Storage**, tambahkan database Postgres (misalnya Neon) dan hubungkan ke project. Pastikan variabel `DATABASE_URL` terisi.
+2. Di tab **Storage**, tambahkan database Postgres (misalnya Neon) dan hubungkan ke project. Pilih region Singapura, karena `vercel.json` menjalankan backend di `sin1`. Pastikan variabel `DATABASE_URL` terisi.
 3. Di **Settings > Environment Variables**, isi `GOOGLE_CLIENT_ID`, `ALLOWED_EMAILS`, dan `SESSION_SECRET`. Pakai `SESSION_SECRET` yang berbeda dari lokal.
 4. Tambahkan domain Vercel, misalnya `https://nama-app.vercel.app`, ke **Authorized JavaScript origins** di Google.
 5. Deploy ulang supaya variabelnya terbaca.
