@@ -1,21 +1,23 @@
-import { Copy, Pencil, Plus, Shapes, TriangleAlert } from "lucide-react";
+import { CalendarClock, Copy, Pencil, Plus, Shapes, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import {
-  api, useMonth, useSave, type BudgetItem, type Category, type Pocket, type Transaction,
+  api, useMonth, useSave, type BudgetItem, type Category, type MonthData, type Pending, type Pocket, type Transaction,
 } from "../api";
 import {
   CategoriesDialog, DuplicateDialog, IncomeDialog, PocketDialog, TransactionDialog,
 } from "../dialogs";
-import { dayShort, monthName, percent, rupiah, shiftMonth } from "../format";
+import { dayShort, daysUntil, monthName, percent, rupiah, shiftMonth, today } from "../format";
+import { TransferDialog } from "../TransferDialog";
 import {
   CategoryIcon, Dialog, ErrorText, Meter, Pager, PageState, usePager, useView, ViewToggle,
 } from "../ui";
 
-type Row = BudgetItem & { pocket: Pocket; remaining: number };
+type Row = BudgetItem & { pocket: Pocket; remaining: number; pace: string | null };
 type Open =
   | { kind: "income" | "add" | "duplicate" | "categories" }
   | { kind: "pocket"; row: Row }
-  | { kind: "spend"; pocketId: number }
+  | { kind: "spend" | "transfer"; pocketId: number }
+  | { kind: "pending"; pending: Pending }
   | { kind: "transaction"; transaction: Transaction };
 
 export function Budget(props: {
@@ -46,7 +48,9 @@ export function Budget(props: {
   // `pockets` is already in display order: by category, then by name.
   const rows = pockets.flatMap<Row>((pocket) => {
     const item = data?.items.find((i) => i.pocket_id === pocket.id);
-    return item ? [{ ...item, pocket, remaining: item.budget - item.spent }] : [];
+    if (!data || !item) return [];
+    const remaining = item.budget - item.spent;
+    return [{ ...item, pocket, remaining, pace: pace(data, pocket.id, remaining) }];
   });
   const pager = usePager(rows, 12, month);
   if (!data) return <PageState error={query.error} retry={() => query.refetch()} />;
@@ -62,7 +66,10 @@ export function Budget(props: {
 
       <section className="summary" aria-label="Ringkasan">
         <div className="summary-main">
-          <p>{left < 0 ? "Lewat budget" : "Sisa budget"}</p>
+          <p>
+            {left < 0 ? "Lewat budget" : "Sisa budget"}
+            {!data.start.endsWith("-01") && `, ${dayShort(data.start)} sampai ${dayShort(data.end)}`}
+          </p>
           <strong className="hero-figure">{rupiah(Math.abs(left))}</strong>
           <Meter spent={data.total_spent} budget={data.total_budget} label="Budget terpakai" />
           <p>
@@ -89,12 +96,21 @@ export function Budget(props: {
             <dt>Total budget</dt>
             <dd>{rupiah(data.total_budget)}</dd>
           </div>
+          {data.deposited !== 0 && (
+            <div>
+              <dt>{data.deposited > 0 ? "Sudah disetor ke tabungan" : "Diambil dari tabungan"}</dt>
+              <dd>{rupiah(Math.abs(data.deposited))}</dd>
+            </div>
+          )}
           <div>
             <dt>{data.finished ? "Sisa untuk ditabung" : "Bisa ditabung"}</dt>
-            <dd>{rupiah(data.savings)}</dd>
+            <dd>{rupiah(data.available)}</dd>
           </div>
         </dl>
       </section>
+
+      <DueExpenses data={data} pockets={pockets} onOpen={setOpen} />
+      {data.current && <Warnings data={data} rows={rows} onPick={showDetail} />}
 
       <div className="section-head">
         <h2>Kantong</h2>
@@ -156,7 +172,15 @@ export function Budget(props: {
                     budget={row.budget}
                     label={`${row.pocket.name} terpakai`}
                   />
-                  <small className="wide">{usage(row)}</small>
+                  <small className="wide">
+                    {usage(row)}
+                    {row.pace && (
+                      <>
+                        <br />
+                        {row.pace}
+                      </>
+                    )}
+                  </small>
                 </button>
               </li>
             ))}
@@ -211,7 +235,7 @@ export function Budget(props: {
         />
       )}
       {open?.kind === "income" && (
-        <IncomeDialog month={month} income={data.income} onClose={close} />
+        <IncomeDialog month={month} sources={data.sources} onClose={close} />
       )}
       {open?.kind === "add" && (
         <PocketDialog month={month} categories={categories} onClose={close} />
@@ -233,6 +257,18 @@ export function Budget(props: {
           month={month}
           pockets={pockets}
           pocketId={open.pocketId}
+          onClose={close}
+        />
+      )}
+      {open?.kind === "pending" && (
+        <TransactionDialog month={month} pockets={pockets} pending={open.pending} onClose={close} />
+      )}
+      {open?.kind === "transfer" && (
+        <TransferDialog
+          month={month}
+          pocketId={open.pocketId}
+          pockets={pockets}
+          items={data.items}
           onClose={close}
         />
       )}
@@ -259,6 +295,98 @@ export function Budget(props: {
         <CategoriesDialog categories={categories} onClose={close} />
       )}
     </div>
+  );
+}
+
+/** What is safe to spend per week, after setting aside monthly expenses still to come. */
+function pace(data: MonthData, pocketId: number, remaining: number): string | null {
+  if (!data.current) return null;
+  const reserved = data.pending
+    .filter((item) => item.pocket_id === pocketId)
+    .reduce((sum, item) => sum + item.amount, 0);
+  const free = remaining - reserved;
+  const days = daysUntil(data.end);
+  const amount = days > 7 ? Math.floor((free / days) * 7 / 1000) * 1000 : free;
+  if (amount <= 0) return null;
+  return days > 7
+    ? `Aman ${rupiah(amount)} per minggu`
+    : `Aman ${rupiah(amount)} sampai ${dayShort(data.end)}`;
+}
+
+function DueExpenses(props: {
+  data: MonthData;
+  pockets: Pocket[];
+  onOpen: (dialog: Open) => void;
+}) {
+  const due = props.data.pending.filter((item) => item.date <= today());
+  const recordAll = useSave(() => api("/recurring/record", "POST"));
+  if (due.length === 0) return null;
+  return (
+    <section className="notice" aria-label="Pengeluaran rutin">
+      <h2>
+        <CalendarClock size={20} aria-hidden="true" />
+        {due.length} pengeluaran rutin menunggu dicatat
+      </h2>
+      <ul className="mini-list">
+        {due.map((item) => (
+          <li key={item.id}>
+            <button type="button" onClick={() => props.onOpen({ kind: "pending", pending: item })}>
+              <time dateTime={item.date}>{dayShort(item.date)}</time>
+              <span>
+                {item.note}
+                <small>{props.pockets.find((p) => p.id === item.pocket_id)?.name}</small>
+              </span>
+              <b>{rupiah(item.amount)}</b>
+            </button>
+          </li>
+        ))}
+      </ul>
+      <ErrorText error={recordAll.error} />
+      <button
+        type="button"
+        className="button primary"
+        disabled={recordAll.isPending}
+        onClick={() => recordAll.mutate(undefined)}
+      >
+        Catat semua
+      </button>
+    </section>
+  );
+}
+
+/** Pockets that are over, or nearly empty while much of the month is still to come. */
+function Warnings(props: { data: MonthData; rows: Row[]; onPick: (row: Row) => void }) {
+  const { start, end, transactions } = props.data;
+  const daysLeft = daysUntil(end);
+  const elapsed = 1 - daysLeft / (daysLeft - daysUntil(start) + 1);
+  const early = (row: Row) => row.spent >= row.budget * Math.max(0.85, elapsed);
+  // A pocket that only pays monthly bills is meant to run out.
+  const onlyBills = (row: Row) =>
+    transactions.every((t) => t.pocket_id !== row.pocket_id || t.recurring_id !== null);
+  const warned = props.rows.filter(
+    (row) =>
+      row.budgeted &&
+      (row.remaining < 0 ||
+        (row.remaining > 0 && early(row) && !onlyBills(row))),
+  );
+  if (warned.length === 0) return null;
+  return (
+    <section className="notice" aria-label="Kantong yang perlu diperhatikan">
+      <h2>
+        <TriangleAlert size={20} aria-hidden="true" />
+        Perlu diperhatikan
+      </h2>
+      <ul className="tags">
+        {warned.map((row) => (
+          <li key={row.pocket_id}>
+            <button type="button" className="button" onClick={() => props.onPick(row)}>
+              {row.pocket.name}{" "}
+              {row.remaining < 0 ? `lewat ${rupiah(-row.remaining)}` : `sisa ${rupiah(row.remaining)}`}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -299,6 +427,7 @@ function PocketDetail(props: {
         <Remaining row={row} />
         <Meter spent={row.spent} budget={row.budget} label="Terpakai" />
       </div>
+      {row.pace && <p>{row.pace}</p>}
       {transactions.length === 0 ? (
         <p className="empty-note">Belum ada pengeluaran dari kantong ini.</p>
       ) : (
@@ -318,6 +447,13 @@ function PocketDetail(props: {
       <div className="actions">
         <button type="button" className="button" onClick={() => onOpen({ kind: "pocket", row })}>
           {row.budgeted ? "Ubah kantong" : "Beri budget"}
+        </button>
+        <button
+          type="button"
+          className="button"
+          onClick={() => onOpen({ kind: "transfer", pocketId: row.pocket_id })}
+        >
+          Pindah uang
         </button>
         <button
           type="button"

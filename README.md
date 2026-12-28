@@ -18,13 +18,19 @@ Aplikasi budgeting bulanan untuk dipakai bersama di desktop dan mobile. Bagi uan
 ## Fitur
 
 - **Kantong**: uang dibagi ke kantong seperti "Masak mingguan" di dalam kategori seperti "Makanan". Tiap kantong punya budget, terpakai, sisa, dan daftar pemakaiannya.
-- **Tabungan**: target jumlah dan tanggal, milestone, serta catatan setoran. Terpisah dari budget, jadi setoran tidak dihitung sebagai pengeluaran.
+- **Tabungan**: target jumlah dan tanggal, milestone, serta riwayat setoran dan penarikan. Setoran mengurangi uang yang masih bisa ditabung, tapi tidak dihitung sebagai pengeluaran.
+- **Pindah uang** antar kantong tanpa mengubah total budget.
+- **Aman per minggu**: uang yang masih boleh dipakai per minggu di tiap kantong, setelah disisihkan untuk tagihan rutin yang belum dibayar. Kantong yang lewat atau terlalu cepat habis ditandai.
+- **Pengeluaran rutin**: sewa, wifi, atau langganan ditawarkan untuk dicatat saat tanggalnya tiba, satu per satu atau sekaligus.
+- **Periode gajian**: bulan bisa dimulai pada tanggal gajian, bukan selalu tanggal 1.
+- **Sumber pemasukan**: beberapa pemasukan per bulan, misalnya dua gaji dan bonus.
 - **Tampilan card atau tabel** untuk semua daftar, dengan detail di popup dan pagination.
-- **Transaksi**: catat, ubah, hapus, dan saring pengeluaran per kategori atau kantong.
+- **Transaksi**: catat, ubah, hapus, dan saring pengeluaran per kategori atau kantong, lengkap dengan siapa yang mencatat. Pencarian mencakup semua bulan, dan tiap bulan bisa diunduh sebagai Excel.
 - **Duplikat budget**: salin pemasukan dan semua kantong ke bulan lain. Transaksi tidak ikut, dan bulan yang sudah terisi hanya ditimpa setelah dikonfirmasi.
 - **Analitik bulanan**: total budget, pengeluaran, uang yang bisa ditabung, tren enam bulan, dan pengeluaran per kategori.
-- **Rekomendasi bulan depan**: saran naik, turun, atau tetap untuk tiap kantong, lengkap dengan alasannya.
+- **Rekomendasi bulan depan**: saran naik, turun, atau tetap untuk tiap kantong, lengkap dengan alasannya, dan bisa langsung dipakai sebagai budget bulan depan.
 - **Login Google** yang hanya menerima akun terdaftar. Semua akun terdaftar melihat dan mengubah data yang sama.
+- **Bisa dipasang di layar utama HP**, dengan pintasan untuk langsung mencatat pengeluaran.
 - **Tema**: mode terang dan gelap, dengan lima pilihan warna pastel.
 
 ![Halaman tabungan](docs/screenshots/savings.png)
@@ -36,7 +42,7 @@ Aplikasi budgeting bulanan untuk dipakai bersama di desktop dan mobile. Bagi uan
 | Bagian | Teknologi |
 | --- | --- |
 | Frontend | React 19, TypeScript, Vite, TanStack Query, React Router, Lucide, CSS biasa dengan design token |
-| Backend | Python 3.13, FastAPI, SQLAlchemy 2, Pydantic |
+| Backend | Python 3.13, FastAPI, SQLAlchemy 2, Pydantic, openpyxl |
 | Database | PostgreSQL di produksi, SQLite untuk lokal |
 | Auth | Google Identity Services, cookie sesi HttpOnly yang ditandatangani |
 | Test | pytest, Ruff |
@@ -45,14 +51,14 @@ Aplikasi budgeting bulanan untuk dipakai bersama di desktop dan mobile. Bagi uan
 ```
 frontend/src/
   pages/          Budget, Transaksi, Tabungan, Analitik
-  dialogs.tsx     Semua form
+  *Dialog.tsx, dialogs.tsx   Form
   appearance.tsx  Pilihan mode dan warna tema
   api.ts          Tipe data, fetch, dan query
   styles.css      Token warna dan tampilan
 backend/
   main.py         Route API
   auth.py         Login Google dan sesi
-  insights.py     Perhitungan tabungan dan rekomendasi
+  insights.py     Perhitungan periode, tabungan, dan rekomendasi
   db.py           Model, koneksi, dan migrasi database
 vercel.json       Routing: /api/* ke backend, sisanya ke frontend
 ```
@@ -64,13 +70,15 @@ vercel.json       Routing: /api/* ke backend, sisanya ke frontend
 3. Setiap belanja, tekan **Catat pengeluaran** (tombol **+** di mobile).
 4. Tekan sebuah kantong untuk melihat uangnya dipakai untuk apa saja.
 5. Buka **Tabungan** untuk membuat target dan milestone, lalu catat setiap setoran.
-6. Buka **Analitik** untuk melihat ringkasan dan rekomendasi.
-7. Akhir bulan, tekan **Duplikat** supaya bulan berikutnya tidak perlu diisi ulang.
+6. Buka **Transaksi > Rutin** untuk mendaftarkan tagihan bulanan.
+7. Kalau gajian bukan tanggal 1, tekan nama bulan di kiri atas lalu **Ubah tanggal gajian**.
+8. Akhir bulan, buka **Analitik** dan tekan **Pakai untuk** bulan depan, atau tekan **Duplikat** di halaman Budget untuk menyalin budget apa adanya.
 
 ### Cara angkanya dihitung
 
-- **Bisa ditabung** (bulan berjalan) = pemasukan dikurangi pengeluaran dan sisa budget yang belum terpakai.
-- **Sisa untuk ditabung** (bulan selesai) = pemasukan dikurangi pengeluaran.
+- **Bisa ditabung** (bulan berjalan) = pemasukan dikurangi pengeluaran dan sisa budget yang belum terpakai, lalu dikurangi setoran tabungan bulan itu. Penarikan menambahnya kembali.
+- **Sisa untuk ditabung** (bulan selesai) = pemasukan dikurangi pengeluaran dan setoran tabungan.
+- **Nama bulan** mengikuti bulan yang memuat hari terbanyak. Dengan gajian tanggal 25, "Januari" berjalan dari 25 Desember sampai 24 Januari.
 - **Rekomendasi** = rata-rata pengeluaran dari bulan yang sudah selesai (paling banyak tiga bulan terakhir), ditambah cadangan 5%, dibulatkan ke atas ke Rp10.000. Budget yang sudah pas tidak diubah. Bulan berjalan hanya bisa menaikkan saran, karena pengeluarannya belum lengkap.
 - **Target menabung** = 20% dari pemasukan.
 

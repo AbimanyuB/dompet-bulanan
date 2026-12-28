@@ -13,6 +13,7 @@ from sqlalchemy import (
     UniqueConstraint,
     create_engine,
     event,
+    false,
     insert,
     inspect,
     text,
@@ -68,6 +69,8 @@ class Month(Base):
 
     month: Mapped[str] = mapped_column(String(7), primary_key=True)  # YYYY-MM
     income: Mapped[int] = mapped_column(BigInteger, default=0)
+    # What `income` adds up from: [{"name": str, "amount": int}]. Empty before version 3.
+    sources: Mapped[list[dict] | None] = mapped_column(JSON)
 
     __table_args__ = (CheckConstraint("income >= 0"),)
 
@@ -84,6 +87,21 @@ class Allocation(Base):
     __table_args__ = (CheckConstraint("amount >= 0"),)
 
 
+class Recurring(Base):
+    """An expense that returns every month. It is offered for recording, never recorded silently."""
+
+    __tablename__ = "recurring"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    day: Mapped[int]  # 29 to 31 fall on the last day of shorter months
+    since: Mapped[dt.date]  # not offered for dates before it was set up
+    pocket_id: Mapped[int] = mapped_column(ForeignKey("pockets.id"))
+    amount: Mapped[int] = mapped_column(BigInteger)
+    note: Mapped[str] = mapped_column(String(120))
+
+    __table_args__ = (CheckConstraint("amount > 0"), CheckConstraint("day BETWEEN 1 AND 31"))
+
+
 class Transaction(Base):
     __tablename__ = "transactions"
 
@@ -92,6 +110,10 @@ class Transaction(Base):
     pocket_id: Mapped[int] = mapped_column(ForeignKey("pockets.id"), index=True)
     amount: Mapped[int] = mapped_column(BigInteger)
     note: Mapped[str] = mapped_column(String(120))
+    recorded_by: Mapped[str | None] = mapped_column(String(100))
+    recurring_id: Mapped[int | None] = mapped_column(
+        ForeignKey("recurring.id", ondelete="SET NULL")
+    )
 
     __table_args__ = (CheckConstraint("amount > 0"),)
 
@@ -111,6 +133,8 @@ class Goal(Base):
 
 
 class Deposit(Base):
+    """Money put into a goal, or taken out of it when `withdrawal` is set."""
+
     __tablename__ = "deposits"
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -118,8 +142,24 @@ class Deposit(Base):
     date: Mapped[dt.date]
     amount: Mapped[int] = mapped_column(BigInteger)
     note: Mapped[str] = mapped_column(String(120))
+    withdrawal: Mapped[bool] = mapped_column(server_default=false(), default=False)
 
     __table_args__ = (CheckConstraint("amount > 0"),)
+
+    @property
+    def signed_amount(self) -> int:
+        return -self.amount if self.withdrawal else self.amount
+
+
+class Settings(Base):
+    """The single row of settings both accounts share."""
+
+    __tablename__ = "settings"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    payday: Mapped[int]
+
+    __table_args__ = (CheckConstraint("id = 1"), CheckConstraint("payday BETWEEN 1 AND 28"))
 
 
 DEFAULT_CATEGORIES = [
@@ -163,6 +203,22 @@ def migrate_categories_to_pockets(connection: Connection) -> None:
         connection.execute(text(statement))
 
 
+VERSION_3_COLUMNS = {
+    ("months", "sources"): "JSON",
+    ("transactions", "recorded_by"): "VARCHAR(100)",
+    ("transactions", "recurring_id"): "INTEGER REFERENCES recurring (id) ON DELETE SET NULL",
+    ("deposits", "withdrawal"): "BOOLEAN NOT NULL DEFAULT false",
+}
+
+
+def add_missing_columns(connection: Connection) -> None:
+    """Version 3 only adds columns, so existing rows keep their values."""
+    inspector = inspect(connection)
+    for (table, column), definition in VERSION_3_COLUMNS.items():
+        if column not in {existing["name"] for existing in inspector.get_columns(table)}:
+            connection.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {definition}"))
+
+
 def init_db() -> None:
     """Create the tables, and the starter categories the first time only."""
     with engine.begin() as connection:
@@ -172,6 +228,7 @@ def init_db() -> None:
         is_new = not inspect(connection).has_table(Category.__tablename__)
         Base.metadata.create_all(connection)
         migrate_categories_to_pockets(connection)
+        add_missing_columns(connection)
         if is_new:
             connection.execute(
                 insert(Category),

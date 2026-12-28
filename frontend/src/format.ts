@@ -31,5 +31,23 @@ export function shiftMonth(month: string, offset: number): string {
   const index = year * 12 + number - 1 + offset;
   return `${Math.floor(index / 12)}-${String((index % 12) + 1).padStart(2, "0")}`;
 }
+
+/** First day of a budget month. After the 15th, payday belongs to the month that follows it. */
+export const monthStart = (month: string, payday: number) =>
+  `${payday <= 15 ? month : shiftMonth(month, -1)}-${String(payday).padStart(2, "0")}`;
+
+/** The budget month a date belongs to; the same rule as `month_of` in the backend. */
+export function monthOf(date: string, payday: number): string {
+  const month = date.slice(0, 7);
+  const started = Number(date.slice(8)) >= payday;
+  if (payday <= 15) return started ? month : shiftMonth(month, -1);
+  return started ? shiftMonth(month, 1) : month;
+}
+
+/** Days from today up to and including `date`. */
+export const daysUntil = (date: string) =>
+  Math.round((toDate(date).getTime() - toDate(today()).getTime()) / 86_400_000) + 1;
+
+export const firstName = (name: string) => name.split(" ")[0]!;
 export const dayFull = (date: string) =>
   toDate(date).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" });

@@ -1,4 +1,8 @@
-from insights import MonthFigures, recommend, shift_month
+import datetime as dt
+
+import pytest
+
+from insights import MonthFigures, month_of, month_start, occurrence, recommend, shift_month
 
 NOW = "2026-12"
 
@@ -43,3 +47,21 @@ def test_savings_gap_against_target():
     result = recommend([figures("2026-11", 900_000, 880_000, income=1_000_000)], NOW)
     assert result["projected_savings"] == 100_000
     assert (result["savings_target"], result["savings_gap"]) == (200_000, 100_000)
+
+
+@pytest.mark.parametrize("payday", [1, 5, 15, 16, 25, 28])
+def test_every_date_belongs_to_exactly_the_month_that_spans_it(payday):
+    for offset in range(800):
+        date = dt.date(2027, 1, 1) + dt.timedelta(days=offset)
+        month = month_of(date, payday)
+        assert month_start(month, payday) <= date < month_start(shift_month(month, 1), payday)
+
+
+@pytest.mark.parametrize("payday", [1, 10, 25, 28])
+@pytest.mark.parametrize("day", [1, 9, 10, 27, 28, 31])
+def test_monthly_expense_falls_inside_its_month(payday, day):
+    for number in range(1, 13):
+        month = f"2027-{number:02d}"
+        date = occurrence(month, payday, day)
+        assert month_of(date, payday) == month
+        assert date.day == day or (date + dt.timedelta(days=1)).day == 1

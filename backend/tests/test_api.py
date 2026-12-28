@@ -1,4 +1,11 @@
+import datetime as dt
+from io import BytesIO
+
 import pytest
+from openpyxl import load_workbook
+
+import auth
+import main
 
 
 @pytest.fixture(autouse=True)
@@ -24,7 +31,8 @@ def budget(client, amount, pocket_id=1, month="2026-12"):
 
 
 def income(client, amount, month="2026-12"):
-    assert client.put(f"/api/months/{month}/income", json={"income": amount}).status_code == 204
+    body = {"sources": [{"name": "Gaji", "amount": amount}]}
+    assert client.put(f"/api/months/{month}/income", json=body).status_code == 204
 
 
 def test_month_summary_adds_up(client):
@@ -195,3 +203,169 @@ def test_analytics_uses_actual_spending_for_finished_months(client):
     assert data["trend"][0]["month"] == "2026-06"
     assert data["trend"][-1]["savings"] == 700_000
     assert data["recommendation"]["target_month"] == "2026-12"
+
+
+def month(client, key="2026-12"):
+    return client.get(f"/api/months/{key}").json()
+
+
+def make_goal(client):
+    goal = {"name": "Darurat", "target": 10_000, "target_date": None, "milestones": []}
+    assert client.post("/api/goals", json=goal).status_code == 204
+    return f"/api/goals/{client.get('/api/goals').json()[-1]['id']}/deposits"
+
+
+def test_deposits_use_up_what_can_be_saved(client):
+    income(client, 1000)
+    budget(client, 400)
+    url = make_goal(client)
+    deposit = {"date": "2026-12-05", "amount": 250, "note": "Setoran"}
+    assert client.post(url, json=deposit).status_code == 204
+    client.post(url, json=deposit | {"date": "2026-11-05"})  # another month's money
+    data = month(client)
+    assert (data["savings"], data["deposited"], data["available"]) == (600, 250, 350)
+    client.post(url, json=deposit | {"amount": 100, "withdrawal": True})
+    assert (month(client)["deposited"], month(client)["available"]) == (150, 450)
+
+
+def test_a_goal_never_goes_below_zero(client):
+    url = make_goal(client)
+    deposit = {"date": "2026-12-05", "amount": 100, "note": "Setoran"}
+    take = deposit | {"withdrawal": True}
+    assert client.post(url, json=take).status_code == 409
+    client.post(url, json=deposit)
+    assert client.post(url, json=take | {"amount": 101}).status_code == 409
+    assert client.post(url, json=take | {"amount": 60}).status_code == 204
+    [goal] = client.get("/api/goals").json()
+    assert goal["saved"] == 40
+    deposit_id = next(d["id"] for d in goal["deposits"] if not d["withdrawal"])
+    assert client.delete(f"/api/deposits/{deposit_id}").status_code == 409
+    changed = client.put(f"/api/deposits/{deposit_id}", json=deposit | {"amount": 59})
+    assert changed.status_code == 409
+    assert client.get("/api/goals").json()[0]["saved"] == 40
+
+
+def test_income_sources_add_up_and_are_copied(client):
+    sources = [{"name": "Gaji", "amount": 700}, {"name": "Bonus", "amount": 300}]
+    url = "/api/months/2026-12/income"
+    assert client.put(url, json={"sources": sources}).status_code == 204
+    assert (month(client)["income"], month(client)["sources"]) == (1000, sources)
+    budget(client, 10)
+    client.post("/api/months/2026-12/duplicate", json={"target": "2027-01"})
+    assert month(client, "2027-01")["sources"] == sources
+    client.put(url, json={"sources": []})
+    assert (month(client)["income"], month(client)["sources"]) == (0, [])
+
+
+def test_transfer_keeps_the_total(client):
+    budget(client, 500, 1)
+    budget(client, 100, 2)
+    url = "/api/months/2026-12/transfer"
+    body = {"from_id": 1, "to_id": 2, "amount": 150}
+    assert client.post(url, json=body).status_code == 204
+    assert client.post(url, json=body | {"to_id": 3, "amount": 50}).status_code == 204
+    budgets = {i["pocket_id"]: i["budget"] for i in month(client)["items"]}
+    assert budgets == {1: 300, 2: 250, 3: 50}
+    assert client.post(url, json=body | {"amount": 301}).status_code == 409
+    assert client.post(url, json=body | {"to_id": 1}).status_code == 422
+    assert client.post(url, json=body | {"to_id": 999}).status_code == 404
+
+
+def test_recommendation_becomes_next_months_budget(client):
+    income(client, 5_000_000)
+    budget(client, 100_000)
+    spend(client, 200_000)
+    url = "/api/months/2026-12/apply-recommendation"
+    assert client.post(url, json={}).status_code == 204
+    assert month(client, "2027-01")["total_budget"] == 210_000
+    assert month(client, "2027-01")["income"] == 5_000_000
+    income(client, 7, month="2027-01")
+    assert client.post(url, json={}).status_code == 428
+    assert client.post(url, json={"overwrite": True}).status_code == 204
+    assert month(client, "2027-01")["income"] == 7
+    assert client.post("/api/months/2026-03/apply-recommendation", json={}).status_code == 404
+
+
+def test_transactions_remember_who_recorded_them(client):
+    transaction_id = spend(client, 100)
+    client.cookies.set(
+        auth.COOKIE, auth.serializer.dumps({"email": "two@example.com", "name": "Two"})
+    )
+    body = {"date": "2026-12-05", "pocket_id": 1, "amount": 150, "note": "Belanja"}
+    client.put(f"/api/transactions/{transaction_id}", json=body)
+    spend(client, 200)
+    assert [(t["amount"], t["recorded_by"]) for t in month(client)["transactions"]] == [
+        (200, "Two"),
+        (150, "One"),
+    ]
+
+
+def test_recurring_expense_is_offered_once_a_month(client, monkeypatch):
+    bill = {"day": 20, "pocket_id": 1, "amount": 300, "note": "Wifi"}
+    assert client.post("/api/recurring", json=bill).status_code == 204
+    client.post("/api/recurring", json=bill | {"day": 1, "note": "Sewa"})
+    # Set up on 15 December: the 1st has passed, so rent starts in January.
+    assert [(p["note"], p["date"]) for p in month(client)["pending"]] == [("Wifi", "2026-12-20")]
+    client.post("/api/recurring/record")
+    assert month(client)["transactions"] == []  # not due yet
+
+    monkeypatch.setattr(main, "today", lambda: dt.date(2026, 12, 21))
+    client.post("/api/recurring/record")
+    client.post("/api/recurring/record")
+    [recorded] = month(client)["transactions"]
+    assert (recorded["note"], recorded["date"]) == ("Wifi", "2026-12-20")
+    assert month(client)["pending"] == []
+    again = {k: recorded[k] for k in ("pocket_id", "amount", "note", "date", "recurring_id")}
+    assert client.post("/api/transactions", json=again).status_code == 409
+
+    monkeypatch.setattr(main, "today", lambda: dt.date(2027, 1, 2))
+    assert [p["note"] for p in month(client, "2027-01")["pending"]] == ["Sewa", "Wifi"]
+    assert month(client)["pending"] == []
+    assert client.delete(f"/api/recurring/{recorded['recurring_id']}").status_code == 204
+    assert month(client)["transactions"][0]["recurring_id"] is None
+
+
+def test_pocket_of_a_recurring_expense_is_kept(client):
+    budget(client, 10)
+    client.delete("/api/months/2030-01/pockets/1")
+    client.post("/api/recurring", json={"day": 5, "pocket_id": 1, "amount": 3, "note": "Sewa"})
+    assert client.delete("/api/months/2026-12/pockets/1").status_code == 204
+    assert 1 in [p["id"] for p in client.get("/api/pockets").json()]
+
+
+def test_month_follows_payday(client):
+    spend(client, 1, date="2026-12-24")
+    spend(client, 20, date="2026-12-25")
+    spend(client, 300, date="2027-01-24")
+    assert client.put("/api/settings", json={"payday": 25}).status_code == 204
+    january = month(client, "2027-01")
+    assert (january["start"], january["end"]) == ("2026-12-25", "2027-01-24")
+    assert january["total_spent"] == 320
+    assert (month(client)["total_spent"], month(client)["current"]) == (1, True)
+    trend = client.get("/api/months/2027-01/analytics").json()["trend"]
+    assert [point["spent"] for point in trend[-2:]] == [1, 320]
+    client.put("/api/settings", json={"payday": 1})
+    assert month(client)["total_spent"] == 21
+    assert client.put("/api/settings", json={"payday": 29}).status_code == 422
+
+
+def test_search_covers_every_month(client):
+    spend(client, 1, note="Servis motor", date="2025-03-01")
+    spend(client, 2, note="servis AC")
+    spend(client, 3, note="Diskon 50%")
+    found = lambda q: [t["amount"] for t in client.get("/api/transactions", params={"q": q}).json()]
+    assert found("SERVIS") == [2, 1]
+    assert found("0%") == [3]
+    assert found("%%") == []
+
+
+def test_export_opens_in_excel_without_running_formulas(client):
+    budget(client, 500)
+    spend(client, 120, note='=HYPERLINK("http://x")')
+    response = client.get("/api/months/2026-12/export")
+    assert "dompet-bulanan-2026-12.xlsx" in response.headers["content-disposition"]
+    book = load_workbook(BytesIO(response.content))
+    row = book["Pengeluaran"][2]
+    assert (row[1].value, row[1].data_type) == ('=HYPERLINK("http://x")', "s")
+    assert (row[2].value, row[4].value, row[5].value) == ("Kantong 1", 120, "One")
+    assert [cell.value for cell in book["Kantong"][2]][2:] == [500, 120, 380]

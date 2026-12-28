@@ -1,5 +1,7 @@
-"""Pure budgeting maths: month arithmetic, savings and next-month recommendations."""
+"""Pure budgeting maths: budget months, savings and next-month recommendations."""
 
+import calendar
+import datetime as dt
 from dataclasses import dataclass, field
 
 ROUND_TO = 10_000
@@ -42,6 +44,36 @@ def shift_month(month: str, offset: int) -> str:
     year, number = map(int, month.split("-"))
     index = year * 12 + number - 1 + offset
     return f"{index // 12:04d}-{index % 12 + 1:02d}"
+
+
+def month_start(month: str, payday: int) -> dt.date:
+    """First day of a budget month, which runs from payday to payday.
+
+    It is named after the calendar month holding most of its days: with payday 25,
+    "2027-01" runs from 25 December to 24 January.
+    """
+    return on_day(month if payday <= 15 else shift_month(month, -1), payday)
+
+
+def month_of(date: dt.date, payday: int) -> str:
+    """The budget month a date belongs to."""
+    month = date.strftime("%Y-%m")
+    if payday <= 15:
+        return month if date.day >= payday else shift_month(month, -1)
+    return shift_month(month, 1) if date.day >= payday else month
+
+
+def on_day(month: str, day: int) -> dt.date:
+    """A day in a calendar month, or its last day if the month is shorter."""
+    year, number = map(int, month.split("-"))
+    return dt.date(year, number, min(day, calendar.monthrange(year, number)[1]))
+
+
+def occurrence(month: str, payday: int, day: int) -> dt.date:
+    """The date on which a monthly expense falls within a budget month."""
+    start = month_start(month, payday)
+    first = start.strftime("%Y-%m")
+    return on_day(first if day >= payday else shift_month(first, 1), day)
 
 
 def rupiah(amount: int) -> str:

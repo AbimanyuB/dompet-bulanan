@@ -1,3 +1,4 @@
+import datetime as dt
 import os
 import tempfile
 from pathlib import Path
@@ -16,12 +17,12 @@ import auth
 import main
 from db import Base, engine
 
-TODAY = "2026-12"
+TODAY = dt.date(2026, 12, 15)
 
 
 @pytest.fixture
 def anonymous(monkeypatch):
-    monkeypatch.setattr(main, "this_month", lambda: TODAY)
+    monkeypatch.setattr(main, "today", lambda: TODAY)
     Base.metadata.drop_all(engine)
     with TestClient(main.app) as client:
         yield client

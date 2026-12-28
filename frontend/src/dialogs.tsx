@@ -1,25 +1,44 @@
-import { Pencil, Plus, X } from "lucide-react";
+import { Pencil } from "lucide-react";
 import { useState } from "react";
+import { AmountRows, useAmountRows } from "./AmountRows";
 import {
-  api, useSave, type Category, type CategoryInput, type Deposit, type DepositInput, type Goal, type Pocket, type Transaction, type TransactionInput,
+  api, useMonth, usePayday, useSave, type Category, type CategoryInput, type Deposit, type DepositInput, type Goal,
+  type NamedAmount, type Pending, type Pocket, type Transaction, type TransactionInput,
 } from "./api";
-import { monthName, rupiah, shiftMonth, today } from "./format";
+import { monthName, monthOf, monthStart, rupiah, shiftMonth, today } from "./format";
 import {
   CategoryIcon, COLORS, ConfirmButton, Dialog, ErrorText, Field, Form, ICONS, MoneyInput,
 } from "./ui";
 
-export function IncomeDialog(props: { month: string; income: number; onClose: () => void }) {
-  const [income, setIncome] = useState<number | null>(props.income || null);
+export function IncomeDialog(props: {
+  month: string;
+  sources: NamedAmount[];
+  onClose: () => void;
+}) {
+  const [rows, setRows] = useAmountRows(
+    props.sources.length > 0 ? props.sources : [{ name: "Gaji", amount: null }],
+  );
+  const total = rows.reduce((sum, row) => sum + (row.amount ?? 0), 0);
   const save = useSave(
-    () => api(`/months/${props.month}/income`, "PUT", { income: income ?? 0 }),
+    () =>
+      api(`/months/${props.month}/income`, "PUT", {
+        sources: rows.map(({ name, amount }) => ({ name, amount })),
+      }),
     props.onClose,
   );
   return (
     <Dialog title={`Pemasukan ${monthName(props.month)}`} busy={save.isPending} onClose={props.onClose}>
       <Form onSubmit={() => save.mutate(undefined)}>
-        <Field label="Total pemasukan" hint="Gaji dan pemasukan lain, dipakai untuk menghitung tabungan.">
-          <MoneyInput value={income} onChange={setIncome} autoFocus />
-        </Field>
+        <AmountRows
+          legend="Sumber pemasukan"
+          noun="pemasukan"
+          placeholder="Contoh: Gaji"
+          rows={rows}
+          onChange={setRows}
+        />
+        <p aria-live="polite">
+          Total <strong>{rupiah(total)}</strong>
+        </p>
         <ErrorText error={save.error} />
         <button className="button primary" disabled={save.isPending}>
           Simpan pemasukan
@@ -128,19 +147,31 @@ export function TransactionDialog(props: {
   pockets: Pocket[];
   current?: Transaction;
   pocketId?: number;
+  /** Records this monthly expense, whose details can still be changed. */
+  pending?: Pending;
   onClose: () => void;
 }) {
+  const { current, pending, pockets } = props;
+  const payday = usePayday();
   const [form, setForm] = useState<TransactionInput>(
-    props.current ?? {
-      date: today().startsWith(props.month) ? today() : `${props.month}-01`,
-      pocket_id: props.pocketId ?? props.pockets[0]?.id ?? 0,
-      amount: 0,
-      note: "",
+    current ?? {
+      date:
+        pending?.date ??
+        (monthOf(today(), payday) === props.month ? today() : monthStart(props.month, payday)),
+      pocket_id: pending?.pocket_id ?? props.pocketId ?? lastPocket(pockets),
+      amount: pending?.amount ?? 0,
+      note: pending?.note ?? "",
     },
   );
   const update = (change: Partial<TransactionInput>) => setForm({ ...form, ...change });
-  const url = props.current ? `/transactions/${props.current.id}` : "/transactions";
-  const save = useSave(() => api(url, props.current ? "PUT" : "POST", form), props.onClose);
+  const url = current ? `/transactions/${current.id}` : "/transactions";
+  const save = useSave(
+    () => api(url, current ? "PUT" : "POST", pending ? { ...form, recurring_id: pending.id } : form),
+    () => {
+      if (!current && !pending) localStorage.setItem("pocket", String(form.pocket_id));
+      props.onClose();
+    },
+  );
   const remove = useSave(() => api(url, "DELETE"), props.onClose);
 
   return (
@@ -181,6 +212,8 @@ export function TransactionDialog(props: {
             </Field>
             <DateField value={form.date} onChange={(date) => update({ date })} />
           </div>
+          <BudgetAfter form={form} current={current} month={form.date ? monthOf(form.date, payday) : props.month} />
+          {current?.recorded_by && <p className="note">Dicatat oleh {current.recorded_by}</p>}
           <ErrorText error={save.error ?? remove.error} />
           <div className="actions">
             {props.current && (
@@ -201,33 +234,51 @@ export function TransactionDialog(props: {
   );
 }
 
-function DateField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+/** The pocket used last on this device, so everyday expenses need one choice less. */
+function lastPocket(pockets: Pocket[]): number {
+  const last = Number(localStorage.getItem("pocket"));
+  return pockets.some((pocket) => pocket.id === last) ? last : (pockets[0]?.id ?? 0);
+}
+
+/** Warns before saving, while the amount can still be reconsidered. */
+function BudgetAfter(props: { form: TransactionInput; current?: Transaction; month: string }) {
+  const { form, current, month } = props;
+  const data = useMonth(month).data;
+  const item = data?.items.find((i) => i.pocket_id === form.pocket_id);
+  if (data?.month !== month || !item?.budgeted) return null;
+  const alreadyCounted =
+    current?.pocket_id === form.pocket_id && data.transactions.some((t) => t.id === current.id)
+      ? current.amount
+      : 0;
+  const left = item.budget - item.spent + alreadyCounted - form.amount;
   return (
-    <Field label="Tanggal">
+    <p className="note" aria-live="polite" data-over={left < 0 || undefined}>
+      {left < 0 ? `Kantong ini jadi lewat ${rupiah(-left)}.` : `Sisa kantong jadi ${rupiah(left)}.`}
+    </p>
+  );
+}
+
+function DateField(props: { value: string; hint?: string; onChange: (value: string) => void }) {
+  return (
+    <Field label="Tanggal" hint={props.hint}>
       <input
         type="date"
         required
         min="2000-01-01"
         max="2099-12-31"
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
+        value={props.value}
+        onChange={(event) => props.onChange(event.target.value)}
       />
     </Field>
   );
 }
-
-type MilestoneDraft = { key: number; name: string; amount: number | null };
 
 export function GoalDialog(props: { current?: Goal; onClose: () => void; onDeleted?: () => void }) {
   const { current } = props;
   const [name, setName] = useState(current?.name ?? "");
   const [target, setTarget] = useState<number | null>(current?.target ?? null);
   const [date, setDate] = useState(current?.target_date ?? "");
-  const [milestones, setMilestones] = useState<MilestoneDraft[]>(
-    () => current?.milestones.map((milestone, key) => ({ key, ...milestone })) ?? [],
-  );
-  const change = (key: number, update: Partial<MilestoneDraft>) =>
-    setMilestones(milestones.map((m) => (m.key === key ? { ...m, ...update } : m)));
+  const [milestones, setMilestones] = useAmountRows(current?.milestones ?? []);
   const tooHigh = milestones.some((m) => (m.amount ?? 0) > (target ?? 0));
 
   const url = current ? `/goals/${current.id}` : "/goals";
@@ -273,49 +324,13 @@ export function GoalDialog(props: { current?: Goal; onClose: () => void; onDelet
             onChange={(event) => setDate(event.target.value)}
           />
         </Field>
-        <fieldset className="milestone-fields">
-          <legend>Milestone</legend>
-          {milestones.map((milestone, index) => (
-            <div key={milestone.key}>
-              <input
-                required
-                maxLength={40}
-                autoComplete="off"
-                aria-label={`Nama milestone ${index + 1}`}
-                placeholder="Contoh: 3 bulan gaji"
-                value={milestone.name}
-                onChange={(event) => change(milestone.key, { name: event.target.value })}
-              />
-              <MoneyInput
-                label={`Jumlah milestone ${index + 1}`}
-                value={milestone.amount}
-                onChange={(amount) => change(milestone.key, { amount })}
-              />
-              <button
-                type="button"
-                className="icon-button"
-                aria-label={`Hapus milestone ${index + 1}`}
-                onClick={() => setMilestones(milestones.filter((m) => m !== milestone))}
-              >
-                <X size={18} aria-hidden="true" />
-              </button>
-            </div>
-          ))}
-          <button
-            type="button"
-            className="button"
-            disabled={milestones.length >= 20}
-            onClick={() =>
-              setMilestones([
-                ...milestones,
-                { key: Math.max(-1, ...milestones.map((m) => m.key)) + 1, name: "", amount: null },
-              ])
-            }
-          >
-            <Plus size={18} aria-hidden="true" />
-            Tambah milestone
-          </button>
-        </fieldset>
+        <AmountRows
+          legend="Milestone"
+          noun="milestone"
+          placeholder="Contoh: 3 bulan gaji"
+          rows={milestones}
+          onChange={setMilestones}
+        />
         <ErrorText
           error={
             tooHigh
@@ -329,7 +344,7 @@ export function GoalDialog(props: { current?: Goal; onClose: () => void; onDelet
               label="Hapus"
               confirmLabel={
                 current.deposits.length > 0
-                  ? `Hapus beserta ${current.deposits.length} setoran`
+                  ? `Hapus beserta ${current.deposits.length} riwayat`
                   : "Ya, hapus"
               }
               disabled={remove.isPending}
@@ -345,16 +360,31 @@ export function GoalDialog(props: { current?: Goal; onClose: () => void; onDelet
   );
 }
 
-export function DepositDialog(props: { goal: Goal; current?: Deposit; onClose: () => void }) {
+export function DepositDialog(props: {
+  goal: Goal;
+  current?: Deposit;
+  withdrawal: boolean;
+  onClose: () => void;
+}) {
+  const { withdrawal } = props;
   const [form, setForm] = useState<DepositInput>(
-    props.current ?? { date: today(), amount: 0, note: "Setoran" },
+    props.current ?? {
+      date: today(),
+      amount: 0,
+      note: withdrawal ? "Penarikan" : "Setoran",
+      withdrawal,
+    },
   );
   const url = props.current ? `/deposits/${props.current.id}` : `/goals/${props.goal.id}/deposits`;
   const save = useSave(() => api(url, props.current ? "PUT" : "POST", form), props.onClose);
   const remove = useSave(() => api(url, "DELETE"), props.onClose);
   return (
     <Dialog
-      title={props.current ? "Ubah setoran" : `Setor ke ${props.goal.name}`}
+      title={
+        props.current
+          ? withdrawal ? "Ubah penarikan" : "Ubah setoran"
+          : `${withdrawal ? "Ambil dari" : "Setor ke"} ${props.goal.name}`
+      }
       busy={save.isPending || remove.isPending}
       onClose={props.onClose}
     >
@@ -375,7 +405,15 @@ export function DepositDialog(props: { goal: Goal; current?: Deposit; onClose: (
             onChange={(event) => setForm({ ...form, note: event.target.value })}
           />
         </Field>
-        <DateField value={form.date} onChange={(date) => setForm({ ...form, date })} />
+        <DateField
+          value={form.date}
+          hint={
+            withdrawal
+              ? `Terkumpul sekarang ${rupiah(props.goal.saved)}.`
+              : "Untuk saldo yang sudah ada, pilih tanggal sebelum bulan ini supaya tidak mengurangi uang bulan ini."
+          }
+          onChange={(date) => setForm({ ...form, date })}
+        />
         <ErrorText error={save.error ?? remove.error} />
         <div className="actions">
           {props.current && (
@@ -387,7 +425,7 @@ export function DepositDialog(props: { goal: Goal; current?: Deposit; onClose: (
             />
           )}
           <button className="button primary" disabled={save.isPending}>
-            Simpan setoran
+            {withdrawal ? "Simpan penarikan" : "Simpan setoran"}
           </button>
         </div>
       </Form>

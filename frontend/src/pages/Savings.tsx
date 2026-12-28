@@ -5,7 +5,7 @@ import { DepositDialog, GoalDialog } from "../dialogs";
 import { dayFull, dayShort, monthName, percent, rupiah, today } from "../format";
 import { Dialog, Meter, Pager, PageState, usePager, useView, ViewToggle } from "../ui";
 
-type Open = { kind: "add" } | { kind: "edit"; goal: Goal } | { kind: "deposit"; goal: Goal; deposit?: Deposit };
+type Open = { kind: "add" } | { kind: "edit"; goal: Goal } | { kind: "deposit"; goal: Goal; deposit?: Deposit; withdrawal: boolean };
 
 /** What to do next: the monthly amount that reaches the target on time, if there is a date. */
 function plan(goal: Goal): string {
@@ -50,10 +50,6 @@ export function Savings({ month }: { month: string }) {
 
   const total = goals.reduce((sum, goal) => sum + goal.saved, 0);
   const target = goals.reduce((sum, goal) => sum + goal.target, 0);
-  const deposited = goals
-    .flatMap((goal) => goal.deposits)
-    .filter((deposit) => deposit.date.startsWith(month))
-    .reduce((sum, deposit) => sum + deposit.amount, 0);
   const detail = goals.find((goal) => goal.id === detailId);
 
   return (
@@ -72,11 +68,11 @@ export function Savings({ month }: { month: string }) {
         <dl>
           <div>
             <dt>Disetor {monthName(month)}</dt>
-            <dd>{rupiah(deposited)}</dd>
+            <dd>{monthData?.month === month ? rupiah(monthData.deposited) : "…"}</dd>
           </div>
           <div>
-            <dt>Bisa ditabung bulan ini</dt>
-            <dd>{monthData?.month === month ? rupiah(monthData.savings) : "…"}</dd>
+            <dt>Masih bisa ditabung</dt>
+            <dd>{monthData?.month === month ? rupiah(monthData.available) : "…"}</dd>
           </div>
         </dl>
       </section>
@@ -174,7 +170,12 @@ export function Savings({ month }: { month: string }) {
         />
       )}
       {open?.kind === "deposit" && (
-        <DepositDialog goal={open.goal} current={open.deposit} onClose={() => setOpen(null)} />
+        <DepositDialog
+          goal={open.goal}
+          current={open.deposit}
+          withdrawal={open.withdrawal}
+          onClose={() => setOpen(null)}
+        />
       )}
     </div>
   );
@@ -225,17 +226,17 @@ function GoalDetail(props: { goal: Goal; onOpen: (dialog: Open) => void; onClose
         </section>
       )}
       <section>
-        <h3>Setoran</h3>
+        <h3>Riwayat</h3>
         {goal.deposits.length === 0 ? (
           <p className="empty-note">Belum ada setoran.</p>
         ) : (
           <ul className={pager.pages > 1 ? "mini-list detail-list" : "mini-list"}>
             {pager.shown.map((deposit) => (
               <li key={deposit.id}>
-                <button type="button" onClick={() => onOpen({ kind: "deposit", goal, deposit })}>
+                <button type="button" onClick={() => onOpen({ kind: "deposit", goal, deposit, withdrawal: deposit.withdrawal })}>
                   <time dateTime={deposit.date}>{dayShort(deposit.date)}</time>
                   <span>{deposit.note}</span>
-                  <b>{rupiah(deposit.amount)}</b>
+                  <b>{rupiah(deposit.withdrawal ? -deposit.amount : deposit.amount)}</b>
                 </button>
               </li>
             ))}
@@ -247,10 +248,19 @@ function GoalDetail(props: { goal: Goal; onOpen: (dialog: Open) => void; onClose
         <button type="button" className="button" onClick={() => onOpen({ kind: "edit", goal })}>
           Ubah target
         </button>
+        {goal.saved > 0 && (
+          <button
+            type="button"
+            className="button"
+            onClick={() => onOpen({ kind: "deposit", goal, withdrawal: true })}
+          >
+            Ambil
+          </button>
+        )}
         <button
           type="button"
           className="button primary"
-          onClick={() => onOpen({ kind: "deposit", goal })}
+          onClick={() => onOpen({ kind: "deposit", goal, withdrawal: false })}
         >
           Setor
         </button>

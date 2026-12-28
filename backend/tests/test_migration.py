@@ -37,6 +37,7 @@ def test_version_1_data_is_kept(client):
     month = client.get("/api/months/2026-12").json()
     assert (month["income"], month["total_budget"], month["total_spent"]) == (900, 500, 100)
     assert {t["note"]: t["pocket_id"] for t in month["transactions"]} == {"Sayur": 1, "Bioskop": 3}
+    assert month["sources"] == [{"name": "Pemasukan", "amount": 900}]
     pockets = client.get("/api/pockets").json()
     assert [(p["id"], p["name"], p["category_id"]) for p in pockets] == [
         (1, "Makan", 1),
@@ -45,3 +46,28 @@ def test_version_1_data_is_kept(client):
     body = {"name": "Masak mingguan", "category_id": 1, "amount": 5}
     assert client.post("/api/months/2026-12/pockets", json=body).json()["id"] == 4
     assert client.delete("/api/months/2026-12/pockets/1").status_code == 204
+
+
+def test_version_2_data_is_kept(client):
+    """Version 2 had neither the version 3 columns nor its tables."""
+    pocket = {"name": "Masak", "category_id": 1, "amount": 500}
+    pocket_id = client.post("/api/months/2026-12/pockets", json=pocket).json()["id"]
+    spent = {"date": "2026-12-05", "pocket_id": pocket_id, "amount": 40, "note": "Sayur"}
+    client.post("/api/transactions", json=spent)
+    goal = {"name": "Darurat", "target": 100, "target_date": None, "milestones": []}
+    client.post("/api/goals", json=goal)
+    client.post("/api/goals/1/deposits", json={"date": "2026-12-05", "amount": 9, "note": "x"})
+    with db.engine.begin() as connection:
+        for table, column in db.VERSION_3_COLUMNS:
+            if column == "recurring_id" and db.IS_SQLITE:
+                continue  # SQLite cannot drop a column that is a foreign key
+            connection.execute(text(f"ALTER TABLE {table} DROP COLUMN {column}"))
+        if not db.IS_SQLITE:
+            connection.execute(text("DROP TABLE recurring, settings"))
+    db.init_db()
+    db.init_db()
+
+    month = client.get("/api/months/2026-12").json()
+    assert (month["total_budget"], month["total_spent"], month["deposited"]) == (500, 40, 9)
+    assert month["transactions"][0]["recorded_by"] is None
+    assert client.get("/api/goals").json()[0]["saved"] == 9
