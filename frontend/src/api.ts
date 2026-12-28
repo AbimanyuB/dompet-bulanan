@@ -175,5 +175,10 @@ export function useSave<Input>(write: (input: Input) => Promise<unknown>, onDone
       await client.invalidateQueries({ predicate: (query) => query.queryKey[0] !== "me" });
       onDone?.();
     },
+    // Someone else changed the data first: show what it is now, next to the message.
+    onError: (error) => {
+      if (error instanceof ApiError && error.status === 409)
+        void client.invalidateQueries({ predicate: (query) => query.queryKey[0] !== "me" });
+    },
   });
 }

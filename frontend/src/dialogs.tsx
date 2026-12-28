@@ -5,9 +5,9 @@ import {
   api, useMonth, usePayday, useSave, type Category, type CategoryInput, type Deposit, type DepositInput, type Goal,
   type NamedAmount, type Pending, type Pocket, type Transaction, type TransactionInput,
 } from "./api";
-import { monthName, monthOf, monthStart, rupiah, shiftMonth, today } from "./format";
+import { dayShort, monthName, monthOf, monthStart, rupiah, shiftMonth, today } from "./format";
 import {
-  CategoryIcon, COLORS, ConfirmButton, Dialog, ErrorText, Field, Form, ICONS, MoneyInput,
+  CategoryIcon, COLORS, ConfirmButton, Dialog, ErrorText, Field, Form, ICONS, MoneyInput, Pager, usePager,
 } from "./ui";
 
 export function IncomeDialog(props: {
@@ -65,12 +65,11 @@ export function PocketDialog(props: {
     () => api(url, current ? "PUT" : "POST", { ...form, amount: form.amount ?? 0 }),
     props.onClose,
   );
-  const remove = useSave(() => api(url, "DELETE"), props.onClose);
 
   return (
     <Dialog
       title={current ? "Ubah kantong" : "Kantong baru"}
-      busy={save.isPending || remove.isPending}
+      busy={save.isPending}
       onClose={props.onClose}
     >
       <Form onSubmit={() => save.mutate(undefined)}>
@@ -107,21 +106,74 @@ export function PocketDialog(props: {
             autoFocus={!!current}
           />
         </Field>
-        <ErrorText error={save.error ?? remove.error} />
-        <div className="actions">
-          {current?.budgeted && (
-            <ConfirmButton
-              label="Hapus dari bulan ini"
-              confirmLabel="Ya, hapus"
-              disabled={remove.isPending}
-              onConfirm={() => remove.mutate(undefined)}
-            />
-          )}
-          <button className="button primary" disabled={save.isPending}>
-            Simpan kantong
-          </button>
-        </div>
+        <ErrorText error={save.error} />
+        <button className="button primary" disabled={save.isPending}>
+          Simpan kantong
+        </button>
       </Form>
+    </Dialog>
+  );
+}
+
+/** Shows every transaction that goes with the pocket before anything is deleted. */
+export function RemovePocketDialog(props: {
+  month: string;
+  pocket: Pocket;
+  transactions: Transaction[];
+  onClose: () => void;
+  onRemoved: () => void;
+}) {
+  const { month, pocket, transactions } = props;
+  const count = transactions.length;
+  const pager = usePager(transactions, 5);
+  const remove = useSave(
+    () => api(`/months/${month}/pockets/${pocket.id}?transactions=${count}`, "DELETE"),
+    props.onRemoved,
+  );
+  return (
+    <Dialog title={`Hapus ${pocket.name}?`} busy={remove.isPending} onClose={props.onClose}>
+      <p>
+        Kantong ini dihapus dari <strong>{monthName(month)}</strong>. Bulan lain tidak berubah.
+      </p>
+      {count > 0 && (
+        <section>
+          <p data-over>
+            {count} transaksi ini, total{" "}
+            <strong>{rupiah(transactions.reduce((sum, t) => sum + t.amount, 0))}</strong>, ikut
+            terhapus permanen:
+          </p>
+          <ul className={pager.pages > 1 ? "mini-list plain detail-list" : "mini-list plain"}>
+            {pager.shown.map((transaction) => (
+              <li key={transaction.id}>
+                <time dateTime={transaction.date}>{dayShort(transaction.date)}</time>
+                <span>{transaction.note}</span>
+                <b>{rupiah(transaction.amount)}</b>
+              </li>
+            ))}
+          </ul>
+          <Pager {...pager} />
+        </section>
+      )}
+      <ErrorText error={remove.error} />
+      <div className="actions">
+        <button
+          type="button"
+          className="button"
+          data-autofocus
+          disabled={remove.isPending}
+          onClick={props.onClose}
+        >
+          Batal
+        </button>
+        <button
+          type="button"
+          className="button danger"
+          disabled={remove.isPending}
+          onClick={() => remove.mutate(undefined)}
+        >
+          {count > 0 ? `Hapus kantong dan ${count} transaksi` : "Hapus kantong"}
+        </button>
+      </div>
     </Dialog>
   );
 }

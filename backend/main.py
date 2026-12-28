@@ -473,9 +473,26 @@ def update_pocket(month: MonthKey, pocket_id: int, body: PocketIn, db: DB) -> Po
 
 
 @api.delete("/months/{month}/pockets/{pocket_id}", status_code=204)
-def remove_pocket(month: MonthKey, pocket_id: int, db: DB) -> None:
-    """Take a pocket out of this month, and delete it once nothing refers to it."""
-    db.delete(get_or_404(db, Allocation, (month, pocket_id)))
+def remove_pocket(month: MonthKey, pocket_id: int, db: DB, transactions: int = 0) -> None:
+    """Take a pocket and its transactions out of this month only.
+
+    `transactions` is how many the user agreed to delete. If the other person added or
+    removed one meanwhile, nothing is deleted. The pocket itself goes once nothing uses it.
+    """
+    ensure_month(db, month)
+    allocation = db.get(Allocation, (month, pocket_id))
+    spent = db.scalars(
+        select(Transaction)
+        .where(Transaction.pocket_id == pocket_id)
+        .where(in_months(Transaction.date, month, month, get_payday(db)))
+    ).all()
+    if allocation is None and not spent:
+        raise HTTPException(404, "Kantong ini sudah tidak ada di bulan ini.")
+    if len(spent) != transactions:
+        raise HTTPException(409, "Transaksi kantong ini baru saja berubah. Periksa lagi daftarnya.")
+    for row in (allocation, *spent):
+        if row is not None:
+            db.delete(row)
     db.flush()
     in_use = [
         db.scalar(select(exists().where(model.pocket_id == pocket_id)))

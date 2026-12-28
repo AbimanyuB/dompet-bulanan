@@ -45,7 +45,7 @@ def test_version_1_data_is_kept(client):
     ]
     body = {"name": "Masak mingguan", "category_id": 1, "amount": 5}
     assert client.post("/api/months/2026-12/pockets", json=body).json()["id"] == 4
-    assert client.delete("/api/months/2026-12/pockets/1").status_code == 204
+    assert client.delete("/api/months/2026-12/pockets/1?transactions=1").status_code == 204
 
 
 def test_version_2_data_is_kept(client):

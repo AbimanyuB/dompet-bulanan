@@ -17,7 +17,7 @@ Aplikasi budgeting bulanan untuk dipakai bersama di desktop dan mobile. Bagi uan
 
 ## Fitur
 
-- **Kantong**: uang dibagi ke kantong seperti "Masak mingguan" di dalam kategori seperti "Makanan". Tiap kantong punya budget, terpakai, sisa, dan daftar pemakaiannya.
+- **Kantong**: uang dibagi ke kantong seperti "Masak mingguan" di dalam kategori seperti "Makanan". Tiap kantong punya budget, terpakai, sisa, dan daftar pemakaiannya. Kantong bisa dihapus dari satu bulan saja; transaksi yang ikut terhapus ditampilkan dulu.
 - **Tabungan**: target jumlah dan tanggal, milestone, serta riwayat setoran dan penarikan. Setoran mengurangi uang yang masih bisa ditabung, tapi tidak dihitung sebagai pengeluaran.
 - **Pindah uang** antar kantong tanpa mengubah total budget.
 - **Aman per minggu**: uang yang masih boleh dipakai per minggu di tiap kantong, setelah disisihkan untuk tagihan rutin yang belum dibayar. Kantong yang lewat atau terlalu cepat habis ditandai.
