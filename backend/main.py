@@ -1,8 +1,8 @@
 """Dompet Bulanan API. Every route except sign-in requires an allowlisted session."""
 
 import datetime as dt
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from io import BytesIO
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
@@ -30,7 +30,7 @@ from db import (
     get_session,
     init_db,
 )
-from insights import MonthFigures, month_of, month_start, occurrence, recommend, shift_month
+from insights import MonthFigures, month_of, month_start, occurrence, recommend, rupiah, shift_month
 
 TIMEZONE = ZoneInfo("Asia/Jakarta")
 TREND_MONTHS = 6
@@ -322,18 +322,19 @@ def delete_category(category_id: int, db: DB) -> None:
     db.commit()
 
 
+def net_deposits(db: Session, month: str, payday: int) -> int:
+    """What went into savings goals during a month, minus what was taken out."""
+    rows = db.scalars(select(Deposit).where(in_months(Deposit.date, month, month, payday)))
+    return sum(row.signed_amount for row in rows)
+
+
 @api.get("/months/{month}")
 def get_month(month: MonthKey, db: DB) -> dict:
     payday = get_payday(db)
     [figures] = load_figures(db, month, 1, payday)
     now = this_month(payday)
     savings = figures.savings(now)
-    deposited = sum(
-        deposit.signed_amount
-        for deposit in db.scalars(
-            select(Deposit).where(in_months(Deposit.date, month, month, payday))
-        )
-    )
+    deposited = net_deposits(db, month, payday)
     row = db.get(Month, month)
     sources = (row and row.sources) or []
     if not sources and figures.income:
@@ -724,43 +725,68 @@ def delete_goal(goal_id: int, db: DB) -> None:
     db.commit()
 
 
-def lock_goal(db: Session, goal_id: int) -> None:
-    """Two people changing one goal at once could together take out more than it holds."""
+def available_to_save(db: Session, month: str, payday: int) -> int | None:
+    """What a month has left for savings, or None for a month from before the app was used.
+
+    Savings that already existed are recorded in such a month: past, and without income.
+    """
+    [figures] = load_figures(db, month, 1, payday)
+    now = this_month(payday)
+    if month < now and figures.income == 0:
+        return None
+    return figures.savings(now) - net_deposits(db, month, payday)
+
+
+@contextmanager
+def changing_deposits(db: Session, goal_id: int, *dates: dt.date) -> Iterator[None]:
+    """Commit a change to deposits, unless it uses money that is not there.
+
+    A goal cannot go below zero, and a month cannot save more than it has left. A month
+    that is already over its limit can still be brought closer to it. The locks keep two
+    people from passing these checks at the same time.
+    """
+    payday = get_payday(db)
+    months = sorted({month_of(date, payday) for date in dates})
     db.get(Goal, goal_id, with_for_update=True)
-
-
-def commit_balance(db: Session, goal_id: int) -> None:
-    """Commit, unless more would have been taken out of the goal than was put in."""
+    for month in months:
+        ensure_month(db, month)
+    before = {month: available_to_save(db, month, payday) for month in months}
+    yield
     db.flush()
     rows = db.scalars(select(Deposit).where(Deposit.goal_id == goal_id))
     if sum(row.signed_amount for row in rows) < 0:
         raise HTTPException(409, "Saldo tabungan tidak cukup.")
+    for month, limit in before.items():
+        if limit is None:
+            continue
+        left = available_to_save(db, month, payday)
+        if left < 0 and left < limit:
+            raise HTTPException(
+                409, f"Melebihi uang yang bisa ditabung, yaitu {rupiah(max(0, limit))}."
+            )
     db.commit()
 
 
 @api.post("/goals/{goal_id}/deposits", status_code=204)
 def create_deposit(goal_id: int, body: DepositIn, db: DB) -> None:
     get_or_404(db, Goal, goal_id)
-    lock_goal(db, goal_id)
-    db.add(Deposit(goal_id=goal_id, **body.model_dump()))
-    commit_balance(db, goal_id)
+    with changing_deposits(db, goal_id, body.date):
+        db.add(Deposit(goal_id=goal_id, **body.model_dump()))
 
 
 @api.put("/deposits/{deposit_id}", status_code=204)
 def update_deposit(deposit_id: int, body: DepositIn, db: DB) -> None:
     row = get_or_404(db, Deposit, deposit_id)
-    lock_goal(db, row.goal_id)
-    for key, value in body.model_dump().items():
-        setattr(row, key, value)
-    commit_balance(db, row.goal_id)
+    with changing_deposits(db, row.goal_id, row.date, body.date):
+        for key, value in body.model_dump().items():
+            setattr(row, key, value)
 
 
 @api.delete("/deposits/{deposit_id}", status_code=204)
 def delete_deposit(deposit_id: int, db: DB) -> None:
     row = get_or_404(db, Deposit, deposit_id)
-    lock_goal(db, row.goal_id)
-    db.delete(row)
-    commit_balance(db, row.goal_id)
+    with changing_deposits(db, row.goal_id, row.date):
+        db.delete(row)
 
 
 app.include_router(auth.router)

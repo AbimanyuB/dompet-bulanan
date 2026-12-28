@@ -76,7 +76,7 @@ vercel.json       Routing: /api/* ke backend, sisanya ke frontend
 
 ### Cara angkanya dihitung
 
-- **Bisa ditabung** (bulan berjalan) = pemasukan dikurangi pengeluaran dan sisa budget yang belum terpakai, lalu dikurangi setoran tabungan bulan itu. Penarikan menambahnya kembali.
+- **Bisa ditabung** (bulan berjalan) = pemasukan dikurangi pengeluaran dan sisa budget yang belum terpakai, lalu dikurangi setoran tabungan bulan itu. Penarikan menambahnya kembali. Setoran tidak bisa melebihi angka ini, kecuali untuk saldo dari sebelum aplikasi dipakai: bulan lampau yang belum punya pemasukan.
 - **Sisa untuk ditabung** (bulan selesai) = pemasukan dikurangi pengeluaran dan setoran tabungan.
 - **Nama bulan** mengikuti bulan yang memuat hari terbanyak. Dengan gajian tanggal 25, "Januari" berjalan dari 25 Desember sampai 24 Januari.
 - **Rekomendasi** = rata-rata pengeluaran dari bulan yang sudah selesai (paling banyak tiga bulan terakhir), ditambah cadangan 5%, dibulatkan ke atas ke Rp10.000. Budget yang sudah pas tidak diubah. Bulan berjalan hanya bisa menaikkan saran, karena pengeluarannya belum lengkap.

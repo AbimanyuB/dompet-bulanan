@@ -412,6 +412,19 @@ export function GoalDialog(props: { current?: Goal; onClose: () => void; onDelet
   );
 }
 
+/** What a month can still save, before and after a deposit being entered or edited. */
+function savingsLimit(
+  available: number,
+  current: Deposit | undefined,
+  month: string,
+  payday: number,
+  amount: number,
+) {
+  const counted = current && monthOf(current.date, payday) === month ? current.amount : 0;
+  const before = available + counted;
+  return { saved: available, before, after: before - amount };
+}
+
 export function DepositDialog(props: {
   goal: Goal;
   current?: Deposit;
@@ -427,6 +440,15 @@ export function DepositDialog(props: {
       withdrawal,
     },
   );
+  const payday = usePayday();
+  const month = monthOf(form.date || today(), payday);
+  const data = useMonth(month).data;
+  // Same rule as the server: past months without income predate the app and have no limit.
+  const limit =
+    withdrawal || data?.month !== month || (data.finished && data.income === 0)
+      ? null
+      : savingsLimit(data.available, props.current, month, payday, form.amount);
+  const tooMuch = !!limit && limit.after < 0 && limit.after < limit.saved;
   const url = props.current ? `/deposits/${props.current.id}` : `/goals/${props.goal.id}/deposits`;
   const save = useSave(() => api(url, props.current ? "PUT" : "POST", form), props.onClose);
   const remove = useSave(() => api(url, "DELETE"), props.onClose);
@@ -462,10 +484,17 @@ export function DepositDialog(props: {
           hint={
             withdrawal
               ? `Terkumpul sekarang ${rupiah(props.goal.saved)}.`
-              : "Untuk saldo yang sudah ada, pilih tanggal sebelum bulan ini supaya tidak mengurangi uang bulan ini."
+              : "Untuk saldo yang sudah ada, pilih tanggal sebelum bulan pertama kamu memakai aplikasi ini."
           }
           onChange={(date) => setForm({ ...form, date })}
         />
+        {limit && (
+          <p className="note" aria-live="polite" data-over={tooMuch || undefined}>
+            {tooMuch
+              ? `Melebihi uang yang bisa ditabung di ${monthName(month)}, yaitu ${rupiah(Math.max(0, limit.before))}.`
+              : `Bisa ditabung di ${monthName(month)}: ${rupiah(limit.before)}, jadi ${rupiah(limit.after)}.`}
+          </p>
+        )}
         <ErrorText error={save.error ?? remove.error} />
         <div className="actions">
           {props.current && (
@@ -476,7 +505,7 @@ export function DepositDialog(props: {
               onConfirm={() => remove.mutate(undefined)}
             />
           )}
-          <button className="button primary" disabled={save.isPending}>
+          <button className="button primary" disabled={save.isPending || tooMuch}>
             {withdrawal ? "Simpan penarikan" : "Simpan setoran"}
           </button>
         </div>
@@ -626,6 +655,11 @@ export function CategoriesDialog(props: { categories: Category[]; onClose: () =>
         </fieldset>
         <ErrorText error={save.error ?? remove.error} />
         <div className="actions">
+          {editing && (
+            <button type="button" className="button" onClick={() => edit(null)}>
+              Batal
+            </button>
+          )}
           {editing && (
             <ConfirmButton
               label="Hapus"

@@ -54,6 +54,7 @@ def test_version_2_data_is_kept(client):
     pocket_id = client.post("/api/months/2026-12/pockets", json=pocket).json()["id"]
     spent = {"date": "2026-12-05", "pocket_id": pocket_id, "amount": 40, "note": "Sayur"}
     client.post("/api/transactions", json=spent)
+    client.put("/api/months/2026-12/income", json={"sources": [{"name": "Gaji", "amount": 900}]})
     goal = {"name": "Darurat", "target": 100, "target_date": None, "milestones": []}
     client.post("/api/goals", json=goal)
     client.post("/api/goals/1/deposits", json={"date": "2026-12-05", "amount": 9, "note": "x"})
