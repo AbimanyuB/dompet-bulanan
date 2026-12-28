@@ -1,7 +1,9 @@
 import { ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
 import { useState } from "react";
-import { monthName, shiftMonth, today } from "./format";
-import { Dialog } from "./ui";
+import { api, usePayday, useSave } from "./api";
+import { dayShort, monthName, monthOf, monthStart, shiftMonth, today } from "./format";
+import { DaySelect } from "./RecurringDialog";
+import { Dialog, ErrorText, Field, Form } from "./ui";
 
 const FIRST_YEAR = 2000;
 const LAST_YEAR = 2099;
@@ -11,6 +13,7 @@ const YEARS = Array.from({ length: LAST_YEAR - FIRST_YEAR + 1 }, (_, index) => F
 export function MonthPicker(props: { month: string; onChange: (month: string) => void }) {
   const { month, onChange } = props;
   const [open, setOpen] = useState(false);
+  const [settingPayday, setSettingPayday] = useState(false);
   return (
     <div className="month-switch">
       <button
@@ -49,19 +52,53 @@ export function MonthPicker(props: { month: string; onChange: (month: string) =>
             setOpen(false);
             if (next !== month) onChange(next);
           }}
+          onSetPayday={() => {
+            setOpen(false);
+            setSettingPayday(true);
+          }}
         />
       )}
+      {settingPayday && <PaydayDialog month={month} onClose={() => setSettingPayday(false)} />}
     </div>
+  );
+}
+
+function PaydayDialog({ month, onClose }: { month: string; onClose: () => void }) {
+  const [payday, setPayday] = useState(usePayday());
+  const save = useSave(() => api("/settings", "PUT", { payday }), onClose);
+  const nextStart = monthStart(shiftMonth(month, 1), payday);
+  return (
+    <Dialog title="Tanggal gajian" busy={save.isPending} onClose={onClose}>
+      <Form onSubmit={() => save.mutate(undefined)}>
+        <Field label="Bulan dimulai tiap tanggal">
+          <DaySelect value={payday} last={28} onChange={setPayday} />
+        </Field>
+        <p>
+          {monthName(month)} berjalan dari <strong>{dayShort(monthStart(month, payday))}</strong>{" "}
+          sampai sebelum <strong>{dayShort(nextStart)}</strong>.
+        </p>
+        <p className="note">
+          Berlaku untuk semua bulan dan kedua akun. Pengeluaran dikelompokkan ulang menurut
+          tanggalnya; budget tiap bulan tetap.
+        </p>
+        <ErrorText error={save.error} />
+        <button className="button primary" disabled={save.isPending}>
+          Simpan tanggal gajian
+        </button>
+      </Form>
+    </Dialog>
   );
 }
 
 function MonthDialog(props: {
   month: string;
+  onSetPayday: () => void;
   onPick: (month: string) => void;
   onClose: () => void;
 }) {
   const [year, setYear] = useState(Number(props.month.slice(0, 4)));
-  const thisMonth = today().slice(0, 7);
+  const payday = usePayday();
+  const thisMonth = monthOf(today(), payday);
   return (
     <Dialog title="Pilih bulan" busy={false} onClose={props.onClose}>
       <div className="year-switch">
@@ -113,6 +150,9 @@ function MonthDialog(props: {
       </div>
       <button type="button" className="button" onClick={() => props.onPick(thisMonth)}>
         Ke bulan ini
+      </button>
+      <button type="button" className="button quiet" onClick={props.onSetPayday}>
+        Bulan mulai tanggal {payday}. Ubah tanggal gajian
       </button>
     </Dialog>
   );

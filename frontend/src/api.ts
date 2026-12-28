@@ -6,16 +6,35 @@ export type Category = CategoryInput & { id: number };
 /** An envelope of money inside a category, such as weekly cooking under food. */
 export type Pocket = { id: number; name: string; category: Category };
 export type TransactionInput = { date: string; pocket_id: number; amount: number; note: string };
-export type Transaction = TransactionInput & { id: number };
+export type Transaction = TransactionInput & {
+  id: number;
+  recorded_by: string | null;
+  recurring_id: number | null;
+};
+export type RecurringInput = { day: number; pocket_id: number; amount: number; note: string };
+export type Recurring = RecurringInput & { id: number };
+/** A monthly expense of the current month that is not recorded yet; `id` is the Recurring id. */
+export type Pending = Recurring & { date: string };
 export type BudgetItem = { pocket_id: number; budgeted: boolean; budget: number; spent: number };
 export type MonthData = {
   month: string;
+  /** First and last day, which depend on payday. */
+  start: string;
+  end: string;
   income: number;
+  sources: NamedAmount[];
   total_budget: number;
   total_spent: number;
+  /** Income that is not spent or budgeted. */
   savings: number;
+  /** Put into savings goals this month, minus what was taken out. */
+  deposited: number;
+  /** What is left of `savings` after deposits. */
+  available: number;
   finished: boolean;
+  current: boolean;
   items: BudgetItem[];
+  pending: Pending[];
   transactions: Transaction[];
 };
 export type TrendPoint = {
@@ -43,14 +62,14 @@ export type Recommendation = {
   savings_gap: number;
 };
 
-export type Milestone = { name: string; amount: number };
-export type DepositInput = { date: string; amount: number; note: string };
+export type NamedAmount = { name: string; amount: number };
+export type DepositInput = { date: string; amount: number; note: string; withdrawal: boolean };
 export type Deposit = DepositInput & { id: number };
 export type GoalInput = {
   name: string;
   target: number;
   target_date: string | null;
-  milestones: Milestone[];
+  milestones: NamedAmount[];
 };
 export type Goal = GoalInput & { id: number; saved: number; deposits: Deposit[] };
 
@@ -100,6 +119,24 @@ export const useMe = () =>
         throw error;
       }),
     staleTime: Infinity,
+  });
+
+export const useSettings = () =>
+  useQuery({ queryKey: ["settings"], queryFn: () => api<{ payday: number }>("/settings") });
+
+/** The shell only shows pages once settings are loaded. */
+export const usePayday = () => useSettings().data?.payday ?? 1;
+
+export const useRecurring = () =>
+  useQuery({ queryKey: ["recurring"], queryFn: () => api<Recurring[]>("/recurring") });
+
+export const SEARCH_LIMIT = 200;
+export const useSearch = (text: string) =>
+  useQuery({
+    queryKey: ["search", text],
+    queryFn: () => api<Transaction[]>(`/transactions?q=${encodeURIComponent(text)}`),
+    enabled: text.length >= 2,
+    placeholderData: keepPreviousData,
   });
 
 export const useCategories = () =>

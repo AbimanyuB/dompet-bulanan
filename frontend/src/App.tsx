@@ -4,10 +4,10 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { Navigate, NavLink, Route, Routes, useSearchParams } from "react-router-dom";
-import { api, useCategories, useMe, usePockets, type Pocket } from "./api";
+import { api, useCategories, useMe, usePockets, useSettings, type Pocket } from "./api";
 import { AppearanceButton, useAppearance, type Appearance } from "./appearance";
 import { TransactionDialog } from "./dialogs";
-import { today } from "./format";
+import { monthOf, today } from "./format";
 import { Login } from "./Login";
 import { MonthPicker } from "./MonthPicker";
 import { Analytics } from "./pages/Analytics";
@@ -56,10 +56,12 @@ export function App() {
 
 function Shell(props: { appearance: Appearance; name: string }) {
   const [params, setParams] = useSearchParams();
+  const settings = useSettings();
+  const payday = settings.data?.payday ?? 1;
   const requested = params.get("bulan") ?? "";
-  const month = /^20\d{2}-(0[1-9]|1[0-2])$/.test(requested) ? requested : today().slice(0, 7);
+  const month = /^20\d{2}-(0[1-9]|1[0-2])$/.test(requested) ? requested : monthOf(today(), payday);
   const setMonth = (next: string) => setParams({ bulan: next });
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState(params.has("catat")); // the home screen shortcut
   const [signOutFailed, setSignOutFailed] = useState(false);
   const categories = useCategories();
   const client = useQueryClient();
@@ -72,6 +74,12 @@ function Shell(props: { appearance: Appearance; name: string }) {
       }),
     [pocketQuery.data, categories.data],
   );
+
+  const ready = !!(categories.data && pocketQuery.data && settings.data);
+  const stopAdding = () => {
+    setAdding(false);
+    if (params.has("catat")) setParams({ bulan: month }, { replace: true });
+  };
 
   const signOut = () => {
     setSignOutFailed(false);
@@ -102,7 +110,7 @@ function Shell(props: { appearance: Appearance; name: string }) {
           <button
             type="button"
             className="button primary add"
-            disabled={!pocketQuery.data}
+            disabled={!ready}
             onClick={() => setAdding(true)}
           >
             <Plus size={20} aria-hidden="true" />
@@ -127,7 +135,7 @@ function Shell(props: { appearance: Appearance; name: string }) {
       </header>
 
       <main className="content">
-        {categories.data && pocketQuery.data ? (
+        {ready && categories.data ? (
           <Routes>
             <Route path="/" element={<Budget month={month} setMonth={setMonth} categories={categories.data} pockets={pockets} />} />
             <Route path="/transaksi" element={<Transactions month={month} pockets={pockets} />} />
@@ -137,17 +145,18 @@ function Shell(props: { appearance: Appearance; name: string }) {
           </Routes>
         ) : (
           <PageState
-            error={categories.error ?? pocketQuery.error}
+            error={categories.error ?? pocketQuery.error ?? settings.error}
             retry={() => {
               categories.refetch();
               pocketQuery.refetch();
+              settings.refetch();
             }}
           />
         )}
       </main>
 
-      {adding && (
-        <TransactionDialog month={month} pockets={pockets} onClose={() => setAdding(false)} />
+      {adding && ready && (
+        <TransactionDialog month={month} pockets={pockets} onClose={stopAdding} />
       )}
     </div>
   );

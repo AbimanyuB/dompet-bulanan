@@ -1,7 +1,8 @@
 import { ArrowDown, ArrowUp, Equal } from "lucide-react";
-import { useMonth, useAnalytics, type Pocket, type Recommendation, type TrendPoint } from "../api";
+import { useNavigate } from "react-router-dom";
+import { api, useMonth, useAnalytics, useSave, type Pocket, type Recommendation, type TrendPoint } from "../api";
 import { monthName, percent, rupiah, rupiahShort } from "../format";
-import { CategoryIcon, PageState } from "../ui";
+import { CategoryIcon, ErrorText, PageState } from "../ui";
 
 /** Splits a month's income into spent, set aside but unspent, and savings. */
 function split(point: { income: number; spent: number; savings: number }) {
@@ -69,9 +70,10 @@ export function Analytics({ month, pockets }: { month: string; pockets: Pocket[]
           </div>
           <div>
             <dt>{current.finished ? "Sisa untuk ditabung" : "Bisa ditabung"}</dt>
-            <dd>{rupiah(current.savings)}</dd>
+            <dd>{rupiah(current.available)}</dd>
             <dd className="note">
               {current.finished ? "Pemasukan dikurangi pengeluaran" : "Jika semua sisa budget terpakai"}
+              {current.deposited > 0 && `, setelah disetor ${rupiah(current.deposited)}`}
             </dd>
           </div>
         </dl>
@@ -118,7 +120,7 @@ export function Analytics({ month, pockets }: { month: string; pockets: Pocket[]
         )}
       </section>
 
-      <Recommendations data={data.recommendation} pockets={pockets} />
+      <Recommendations key={month} month={month} data={data.recommendation} pockets={pockets} />
     </div>
   );
 }
@@ -210,7 +212,32 @@ const ACTIONS = {
   keep: { icon: Equal, label: "Tetap" },
 };
 
-function Recommendations({ data, pockets }: { data: Recommendation; pockets: Pocket[] }) {
+function ApplyRecommendation({ month, target }: { month: string; target: string }) {
+  const navigate = useNavigate();
+  const save = useSave(
+    (overwrite: boolean) => api(`/months/${month}/apply-recommendation`, "POST", { overwrite }),
+    () => navigate(`/?bulan=${target}`),
+  );
+  const occupied = save.error && "status" in save.error && save.error.status === 428;
+  return (
+    <>
+      <ErrorText
+        error={occupied ? new Error(`${monthName(target)} sudah punya budget.`) : save.error}
+      />
+      <button
+        type="button"
+        className={occupied ? "button danger" : "button primary"}
+        disabled={save.isPending}
+        onClick={() => save.mutate(!!occupied)}
+      >
+        {occupied ? `Timpa budget ${monthName(target)}` : `Pakai untuk ${monthName(target)}`}
+      </button>
+    </>
+  );
+}
+
+function Recommendations(props: { month: string; data: Recommendation; pockets: Pocket[] }) {
+  const { data, pockets } = props;
   return (
     <section className="card">
       <h2>Rekomendasi untuk {monthName(data.target_month)}</h2>
@@ -265,6 +292,7 @@ function Recommendations({ data, pockets }: { data: Recommendation; pockets: Poc
               : "Belum ada bulan yang selesai, jadi saran masih mengikuti budget sekarang."}
             {data.in_progress && " Bulan ini belum selesai, jadi hanya bisa menaikkan saran."}
           </p>
+          <ApplyRecommendation month={props.month} target={data.target_month} />
         </>
       )}
     </section>

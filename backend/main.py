@@ -3,11 +3,13 @@
 import datetime as dt
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from io import BytesIO
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Path, Request
-from fastapi.responses import JSONResponse
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Path, Query, Request
+from fastapi.responses import JSONResponse, Response
+from openpyxl import Workbook
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from sqlalchemy import delete, exists, func, select
 from sqlalchemy.exc import IntegrityError
@@ -22,15 +24,18 @@ from db import (
     Goal,
     Month,
     Pocket,
+    Recurring,
+    Settings,
     Transaction,
     get_session,
     init_db,
 )
-from insights import MonthFigures, recommend, shift_month
+from insights import MonthFigures, month_of, month_start, occurrence, recommend, shift_month
 
 TIMEZONE = ZoneInfo("Asia/Jakarta")
 TREND_MONTHS = 6
 RECOMMENDATION_MONTHS = 3
+SEARCH_LIMIT = 200
 MONTH_PATTERN = r"^20\d{2}-(0[1-9]|1[0-2])$"
 
 DB = Annotated[Session, Depends(get_session)]
@@ -69,9 +74,32 @@ class TransactionIn(BaseModel):
     note: text_field(120)
 
 
-class TransactionOut(TransactionIn):
+class TransactionCreate(TransactionIn):
+    recurring_id: int | None = None
+
+
+class TransactionOut(TransactionCreate):
     model_config = ConfigDict(from_attributes=True)
     id: int
+    recorded_by: str | None
+
+
+class RecurringIn(BaseModel):
+    day: Annotated[int, Field(ge=1, le=31)]
+    pocket_id: int
+    amount: PositiveRupiah
+    note: text_field(120)
+
+
+class RecurringOut(RecurringIn):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+
+
+class TransferIn(BaseModel):
+    from_id: int
+    to_id: int
+    amount: PositiveRupiah
 
 
 class PocketIn(BaseModel):
@@ -110,6 +138,7 @@ class DepositIn(BaseModel):
     date: Day
     amount: PositiveRupiah
     note: text_field(120)
+    withdrawal: bool = False
 
 
 class DepositOut(DepositIn):
@@ -124,8 +153,21 @@ class GoalOut(GoalIn):
     deposits: list[DepositOut]
 
 
+class IncomeSource(BaseModel):
+    name: text_field(40)
+    amount: PositiveRupiah
+
+
 class IncomeIn(BaseModel):
-    income: Rupiah
+    sources: Annotated[list[IncomeSource], Field(max_length=20)]
+
+
+class SettingsIn(BaseModel):
+    payday: Annotated[int, Field(ge=1, le=28)]
+
+
+class ApplyIn(BaseModel):
+    overwrite: bool = False
 
 
 class DuplicateIn(BaseModel):
@@ -155,19 +197,22 @@ def on_conflict(_request: Request, _error: IntegrityError) -> JSONResponse:
     return JSONResponse({"detail": "Data baru saja berubah. Muat ulang lalu coba lagi."}, 409)
 
 
-def this_month() -> str:
-    return dt.datetime.now(TIMEZONE).strftime("%Y-%m")
+def today() -> dt.date:
+    return dt.datetime.now(TIMEZONE).date()
 
 
-def month_range(month: str) -> tuple[dt.date, dt.date]:
-    return dt.date.fromisoformat(f"{month}-01"), dt.date.fromisoformat(
-        f"{shift_month(month, 1)}-01"
-    )
+def get_payday(db: Session) -> int:
+    row = db.get(Settings, 1)
+    return row.payday if row else 1
 
 
-def in_month(month: str):
-    start, end = month_range(month)
-    return (Transaction.date >= start) & (Transaction.date < end)
+def this_month(payday: int) -> str:
+    return month_of(today(), payday)
+
+
+def in_months(date, first: str, last: str, payday: int):
+    """Whether a date column falls in the budget months `first` to `last`."""
+    return (date >= month_start(first, payday)) & (date < month_start(shift_month(last, 1), payday))
 
 
 def ensure_month(db: Session, month: str) -> Month:
@@ -187,7 +232,7 @@ def get_or_404(db: Session, model, key):
     return row
 
 
-def load_figures(db: Session, last: str, count: int) -> list[MonthFigures]:
+def load_figures(db: Session, last: str, count: int, payday: int) -> list[MonthFigures]:
     """Income, budgets and spending for the `count` months ending at `last`."""
     keys = [shift_month(last, -i) for i in reversed(range(count))]
     figures = {key: MonthFigures(key) for key in keys}
@@ -197,14 +242,43 @@ def load_figures(db: Session, last: str, count: int) -> list[MonthFigures]:
         figures[row.month].budgets[row.pocket_id] = row.amount
     rows = db.execute(
         select(Transaction.date, Transaction.pocket_id, func.sum(Transaction.amount))
-        .where(Transaction.date >= month_range(keys[0])[0])
-        .where(Transaction.date < month_range(last)[1])
+        .where(in_months(Transaction.date, keys[0], last, payday))
         .group_by(Transaction.date, Transaction.pocket_id)
     )
     for date, pocket_id, total in rows:
-        spent = figures[date.strftime("%Y-%m")].spent
+        spent = figures[month_of(date, payday)].spent
         spent[pocket_id] = spent.get(pocket_id, 0) + int(total)
     return list(figures.values())
+
+
+def pending_expenses(db: Session, month: str, payday: int) -> list[tuple[dt.date, Recurring]]:
+    """Monthly expenses not recorded yet, by date. Only the current month has any."""
+    if month != this_month(payday):
+        return []
+    recorded = set(
+        db.scalars(
+            select(Transaction.recurring_id).where(
+                in_months(Transaction.date, month, month, payday)
+            )
+        )
+    )
+    dated = (
+        (occurrence(month, payday, row.day), row)
+        for row in db.scalars(select(Recurring).order_by(Recurring.id))
+        if row.id not in recorded
+    )
+    return sorted((pair for pair in dated if pair[0] >= pair[1].since), key=lambda pair: pair[0])
+
+
+@api.get("/settings")
+def get_settings(db: DB) -> SettingsIn:
+    return SettingsIn(payday=get_payday(db))
+
+
+@api.put("/settings", status_code=204)
+def update_settings(body: SettingsIn, db: DB) -> None:
+    db.merge(Settings(id=1, payday=body.payday))
+    db.commit()
 
 
 @api.get("/categories")
@@ -250,19 +324,33 @@ def delete_category(category_id: int, db: DB) -> None:
 
 @api.get("/months/{month}")
 def get_month(month: MonthKey, db: DB) -> dict:
-    [figures] = load_figures(db, month, 1)
-    transactions = db.scalars(
-        select(Transaction)
-        .where(in_month(month))
-        .order_by(Transaction.date.desc(), Transaction.id.desc())
+    payday = get_payday(db)
+    [figures] = load_figures(db, month, 1, payday)
+    now = this_month(payday)
+    savings = figures.savings(now)
+    deposited = sum(
+        deposit.signed_amount
+        for deposit in db.scalars(
+            select(Deposit).where(in_months(Deposit.date, month, month, payday))
+        )
     )
+    row = db.get(Month, month)
+    sources = (row and row.sources) or []
+    if not sources and figures.income:
+        sources = [{"name": "Pemasukan", "amount": figures.income}]
     return {
         "month": month,
+        "start": month_start(month, payday),
+        "end": month_start(shift_month(month, 1), payday) - dt.timedelta(days=1),
         "income": figures.income,
+        "sources": sources,
         "total_budget": figures.total_budget,
         "total_spent": figures.total_spent,
-        "savings": figures.savings(this_month()),
-        "finished": month < this_month(),
+        "savings": savings,
+        "deposited": deposited,
+        "available": savings - deposited,
+        "finished": month < now,
+        "current": month == now,
         "items": [
             {
                 "pocket_id": pocket_id,
@@ -272,13 +360,69 @@ def get_month(month: MonthKey, db: DB) -> dict:
             }
             for pocket_id in sorted(figures.budgets.keys() | figures.spent.keys())
         ],
-        "transactions": [TransactionOut.model_validate(t) for t in transactions],
+        "pending": [
+            {"date": date, **RecurringOut.model_validate(row).model_dump()}
+            for date, row in pending_expenses(db, month, payday)
+        ],
+        "transactions": [
+            TransactionOut.model_validate(t) for t in month_transactions(db, month, payday)
+        ],
     }
+
+
+def month_transactions(db: Session, month: str, payday: int) -> list[Transaction]:
+    return db.scalars(
+        select(Transaction)
+        .where(in_months(Transaction.date, month, month, payday))
+        .order_by(Transaction.date.desc(), Transaction.id.desc())
+    ).all()
+
+
+@api.get("/months/{month}/export")
+def export_month(month: MonthKey, db: DB) -> Response:
+    """The month's expenses and pockets as an Excel workbook."""
+    payday = get_payday(db)
+    [figures] = load_figures(db, month, 1, payday)
+    pockets = {
+        pocket.id: (pocket.name, category)
+        for pocket, category in db.execute(
+            select(Pocket, Category.name).join(Category, Category.id == Pocket.category_id)
+        )
+    }
+    book = Workbook()
+    expenses = book.active
+    expenses.title = "Pengeluaran"
+    expenses.append(["Tanggal", "Untuk", "Kantong", "Kategori", "Jumlah", "Dicatat oleh"])
+    for row in reversed(month_transactions(db, month, payday)):
+        expenses.append([row.date, row.note, *pockets[row.pocket_id], row.amount, row.recorded_by])
+    budget = book.create_sheet("Kantong")
+    budget.append(["Kantong", "Kategori", "Budget", "Terpakai", "Sisa"])
+    for pocket_id in sorted(figures.budgets.keys() | figures.spent.keys()):
+        planned, spent = figures.budgets.get(pocket_id, 0), figures.spent.get(pocket_id, 0)
+        budget.append([*pockets[pocket_id], planned, spent, planned - spent])
+    for sheet in book:
+        for column in "ABCDEF":
+            sheet.column_dimensions[column].width = 22
+        for cells in sheet.iter_rows():
+            for cell in cells:
+                if isinstance(cell.value, str):
+                    cell.data_type = "s"  # a note starting with "=" must never run as a formula
+                elif isinstance(cell.value, int):
+                    cell.number_format = "#,##0"
+    file = BytesIO()
+    book.save(file)
+    return Response(
+        file.getvalue(),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="dompet-bulanan-{month}.xlsx"'},
+    )
 
 
 @api.put("/months/{month}/income", status_code=204)
 def set_income(month: MonthKey, body: IncomeIn, db: DB) -> None:
-    ensure_month(db, month).income = body.income
+    row = ensure_month(db, month)
+    row.income = sum(source.amount for source in body.sources)
+    row.sources = [source.model_dump() for source in body.sources]
     db.commit()
 
 
@@ -333,12 +477,43 @@ def remove_pocket(month: MonthKey, pocket_id: int, db: DB) -> None:
     """Take a pocket out of this month, and delete it once nothing refers to it."""
     db.delete(get_or_404(db, Allocation, (month, pocket_id)))
     db.flush()
-    in_use = exists().where(Allocation.pocket_id == pocket_id) | exists().where(
-        Transaction.pocket_id == pocket_id
-    )
-    if not db.scalar(select(in_use)):
+    in_use = [
+        db.scalar(select(exists().where(model.pocket_id == pocket_id)))
+        for model in (Allocation, Transaction, Recurring)
+    ]
+    if not any(in_use):
         db.execute(delete(Pocket).where(Pocket.id == pocket_id))
     db.commit()
+
+
+@api.post("/months/{month}/transfer", status_code=204)
+def transfer(month: MonthKey, body: TransferIn, db: DB) -> None:
+    """Move budget from one pocket to another. The month's total stays the same."""
+    if body.from_id == body.to_id:
+        raise HTTPException(422, "Pilih dua kantong yang berbeda.")
+    get_or_404(db, Pocket, body.to_id)
+    ensure_month(db, month)
+    source = get_or_404(db, Allocation, (month, body.from_id))
+    if source.amount < body.amount:
+        raise HTTPException(409, "Budget kantong asal tidak cukup.")
+    source.amount -= body.amount
+    target = db.get(Allocation, (month, body.to_id))
+    if target is None:
+        db.add(Allocation(month=month, pocket_id=body.to_id, amount=body.amount))
+    else:
+        target.amount += body.amount
+    db.commit()
+
+
+def write_plan(db: Session, month: str, amounts: dict[int, int], overwrite: bool) -> Month:
+    """Fill a month's budgets, replacing existing ones only when told to."""
+    row = ensure_month(db, month)
+    if overwrite:
+        db.execute(delete(Allocation).where(Allocation.month == month))
+    elif db.scalar(select(exists().where(Allocation.month == month))):
+        raise HTTPException(428, "Bulan tujuan sudah punya budget.")
+    db.add_all(Allocation(month=month, pocket_id=p, amount=a) for p, a in amounts.items())
+    return row
 
 
 @api.post("/months/{month}/duplicate", status_code=204)
@@ -351,24 +526,17 @@ def duplicate_month(month: MonthKey, body: DuplicateIn, db: DB) -> None:
     if source is None or not budgets:
         raise HTTPException(404, "Belum ada budget yang bisa disalin dari bulan ini.")
 
-    target = ensure_month(db, body.target)
-    if body.overwrite:
-        db.execute(delete(Allocation).where(Allocation.month == body.target))
-        target.income = source.income
-    elif db.scalar(select(exists().where(Allocation.month == body.target))):
-        raise HTTPException(428, "Bulan tujuan sudah punya budget.")
-    elif target.income == 0:  # keep an income that was already filled in
-        target.income = source.income
-    db.add_all(
-        Allocation(month=body.target, pocket_id=b.pocket_id, amount=b.amount) for b in budgets
-    )
+    target = write_plan(db, body.target, {b.pocket_id: b.amount for b in budgets}, body.overwrite)
+    if body.overwrite or target.income == 0:  # keep an income that was already filled in
+        target.income, target.sources = source.income, source.sources
     db.commit()
 
 
 @api.get("/months/{month}/analytics")
 def get_analytics(month: MonthKey, db: DB) -> dict:
-    figures = load_figures(db, month, TREND_MONTHS)
-    today = this_month()
+    payday = get_payday(db)
+    figures = load_figures(db, month, TREND_MONTHS, payday)
+    now = this_month(payday)
     return {
         "trend": [
             {
@@ -376,18 +544,57 @@ def get_analytics(month: MonthKey, db: DB) -> dict:
                 "income": f.income,
                 "budget": f.total_budget,
                 "spent": f.total_spent,
-                "savings": f.savings(today),
+                "savings": f.savings(now),
             }
             for f in figures
         ],
-        "recommendation": recommend(figures[-RECOMMENDATION_MONTHS:], today),
+        "recommendation": recommend(figures[-RECOMMENDATION_MONTHS:], now),
     }
 
 
+@api.post("/months/{month}/apply-recommendation", status_code=204)
+def apply_recommendation(month: MonthKey, body: ApplyIn, db: DB) -> None:
+    """Use this month's recommendation as next month's budgets."""
+    payday = get_payday(db)
+    advice = recommend(load_figures(db, month, RECOMMENDATION_MONTHS, payday), this_month(payday))
+    if not advice["items"]:
+        raise HTTPException(404, "Belum ada rekomendasi dari bulan ini.")
+    amounts = {item["pocket_id"]: item["suggested"] for item in advice["items"]}
+    target = write_plan(db, advice["target_month"], amounts, body.overwrite)
+    source = db.get(Month, month)
+    if source and target.income == 0:
+        target.income, target.sources = source.income, source.sources
+    db.commit()
+
+
+@api.get("/transactions")
+def search_transactions(
+    q: Annotated[str, Query(min_length=2, max_length=120)], db: DB
+) -> list[TransactionOut]:
+    """Expenses from every month whose note contains the text, newest first."""
+    return db.scalars(
+        select(Transaction)
+        .where(Transaction.note.icontains(q, autoescape=True))
+        .order_by(Transaction.date.desc(), Transaction.id.desc())
+        .limit(SEARCH_LIMIT)
+    ).all()
+
+
 @api.post("/transactions", status_code=201)
-def create_transaction(body: TransactionIn, db: DB) -> TransactionOut:
+def create_transaction(body: TransactionCreate, db: DB, user: auth.CurrentUser) -> TransactionOut:
     get_or_404(db, Pocket, body.pocket_id)
-    row = Transaction(**body.model_dump())
+    if body.recurring_id is not None:
+        get_or_404(db, Recurring, body.recurring_id)
+        payday = get_payday(db)
+        month = month_of(body.date, payday)
+        ensure_month(db, month)  # locks, so two people cannot record the same bill
+        same_bill = exists().where(
+            Transaction.recurring_id == body.recurring_id,
+            in_months(Transaction.date, month, month, payday),
+        )
+        if db.scalar(select(same_bill)):
+            raise HTTPException(409, "Pengeluaran rutin ini sudah dicatat bulan itu.")
+    row = Transaction(**body.model_dump(), recorded_by=user.name[:100])
     db.add(row)
     db.commit()
     return row
@@ -409,6 +616,55 @@ def delete_transaction(transaction_id: int, db: DB) -> None:
     db.commit()
 
 
+@api.get("/recurring")
+def list_recurring(db: DB) -> list[RecurringOut]:
+    return db.scalars(select(Recurring).order_by(Recurring.day, Recurring.id)).all()
+
+
+@api.post("/recurring", status_code=204)
+def create_recurring(body: RecurringIn, db: DB) -> None:
+    get_or_404(db, Pocket, body.pocket_id)
+    db.add(Recurring(**body.model_dump(), since=today()))
+    db.commit()
+
+
+@api.put("/recurring/{recurring_id}", status_code=204)
+def update_recurring(recurring_id: int, body: RecurringIn, db: DB) -> None:
+    row = get_or_404(db, Recurring, recurring_id)
+    get_or_404(db, Pocket, body.pocket_id)
+    for key, value in body.model_dump().items():
+        setattr(row, key, value)
+    db.commit()
+
+
+@api.delete("/recurring/{recurring_id}", status_code=204)
+def delete_recurring(recurring_id: int, db: DB) -> None:
+    """Stop offering an expense. What was already recorded stays."""
+    db.delete(get_or_404(db, Recurring, recurring_id))
+    db.commit()
+
+
+@api.post("/recurring/record", status_code=204)
+def record_due_expenses(db: DB, user: auth.CurrentUser) -> None:
+    """Record every monthly expense whose date has come."""
+    payday = get_payday(db)
+    month = this_month(payday)
+    ensure_month(db, month)  # locks, so two people cannot record the same bills
+    db.add_all(
+        Transaction(
+            date=date,
+            pocket_id=row.pocket_id,
+            amount=row.amount,
+            note=row.note,
+            recurring_id=row.id,
+            recorded_by=user.name[:100],
+        )
+        for date, row in pending_expenses(db, month, payday)
+        if date <= today()
+    )
+    db.commit()
+
+
 @api.get("/goals")
 def list_goals(db: DB) -> list[GoalOut]:
     deposits: dict[int, list[Deposit]] = {}
@@ -421,7 +677,7 @@ def list_goals(db: DB) -> list[GoalOut]:
             target=goal.target,
             target_date=goal.target_date,
             milestones=goal.milestones,
-            saved=sum(deposit.amount for deposit in deposits.get(goal.id, [])),
+            saved=sum(deposit.signed_amount for deposit in deposits.get(goal.id, [])),
             deposits=deposits.get(goal.id, []),
         )
         for goal in db.scalars(select(Goal).order_by(Goal.id))
@@ -451,25 +707,43 @@ def delete_goal(goal_id: int, db: DB) -> None:
     db.commit()
 
 
+def lock_goal(db: Session, goal_id: int) -> None:
+    """Two people changing one goal at once could together take out more than it holds."""
+    db.get(Goal, goal_id, with_for_update=True)
+
+
+def commit_balance(db: Session, goal_id: int) -> None:
+    """Commit, unless more would have been taken out of the goal than was put in."""
+    db.flush()
+    rows = db.scalars(select(Deposit).where(Deposit.goal_id == goal_id))
+    if sum(row.signed_amount for row in rows) < 0:
+        raise HTTPException(409, "Saldo tabungan tidak cukup.")
+    db.commit()
+
+
 @api.post("/goals/{goal_id}/deposits", status_code=204)
 def create_deposit(goal_id: int, body: DepositIn, db: DB) -> None:
     get_or_404(db, Goal, goal_id)
+    lock_goal(db, goal_id)
     db.add(Deposit(goal_id=goal_id, **body.model_dump()))
-    db.commit()
+    commit_balance(db, goal_id)
 
 
 @api.put("/deposits/{deposit_id}", status_code=204)
 def update_deposit(deposit_id: int, body: DepositIn, db: DB) -> None:
     row = get_or_404(db, Deposit, deposit_id)
+    lock_goal(db, row.goal_id)
     for key, value in body.model_dump().items():
         setattr(row, key, value)
-    db.commit()
+    commit_balance(db, row.goal_id)
 
 
 @api.delete("/deposits/{deposit_id}", status_code=204)
 def delete_deposit(deposit_id: int, db: DB) -> None:
-    db.delete(get_or_404(db, Deposit, deposit_id))
-    db.commit()
+    row = get_or_404(db, Deposit, deposit_id)
+    lock_goal(db, row.goal_id)
+    db.delete(row)
+    commit_balance(db, row.goal_id)
 
 
 app.include_router(auth.router)
