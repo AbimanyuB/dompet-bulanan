@@ -31,3 +31,5 @@ export function shiftMonth(month: string, offset: number): string {
   const index = year * 12 + number - 1 + offset;
   return `${Math.floor(index / 12)}-${String((index % 12) + 1).padStart(2, "0")}`;
 }
+export const dayFull = (date: string) =>
+  toDate(date).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" });

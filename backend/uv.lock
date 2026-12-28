@@ -355,7 +355,7 @@ wheels = [
 ]
 
 [[package]]
-name = "cukup-api"
+name = "dompet-bulanan-api"
 version = "1.0.0"
 source = { virtual = "." }
 dependencies = [

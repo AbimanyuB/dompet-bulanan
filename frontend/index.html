@@ -3,12 +3,13 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="description" content="Cukup: budgeting bulanan bersama, dari rencana sampai rekomendasi bulan depan." />
+    <meta name="description" content="Dompet Bulanan: budgeting bersama per kantong, tabungan, dan rekomendasi bulan depan." />
     <meta name="theme-color" content="#f1f6f2" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-    <title>Cukup · Budget bulanan</title>
+    <title>Dompet Bulanan</title>
     <script>
       // Runs before first paint so the saved theme never flashes.
+      document.documentElement.dataset.accent = localStorage.getItem("accent") ?? "mint";
       document.documentElement.dataset.theme =
         localStorage.getItem("theme") ??
         (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");

@@ -1,29 +1,41 @@
-import { ChevronDown, Copy, Pencil, Plus, Shapes, TriangleAlert } from "lucide-react";
+import { Copy, Pencil, Plus, Shapes, TriangleAlert } from "lucide-react";
 import { useState } from "react";
-import { api, useMonth, useSave, type BudgetItem, type Category, type Transaction } from "../api";
 import {
-  BudgetDialog, CategoriesDialog, DuplicateDialog, IncomeDialog, TransactionDialog,
+  api, useMonth, useSave, type BudgetItem, type Category, type Pocket, type Transaction,
+} from "../api";
+import {
+  CategoriesDialog, DuplicateDialog, IncomeDialog, PocketDialog, TransactionDialog,
 } from "../dialogs";
 import { dayShort, monthName, percent, rupiah, shiftMonth } from "../format";
-import { CategoryIcon, ErrorText, Meter, PageState } from "../ui";
+import {
+  CategoryIcon, Dialog, ErrorText, Meter, Pager, PageState, usePager, useView, ViewToggle,
+} from "../ui";
 
+type Row = BudgetItem & { pocket: Pocket; remaining: number };
 type Open =
   | { kind: "income" | "add" | "duplicate" | "categories" }
-  | { kind: "budget"; item: BudgetItem }
-  | { kind: "spend"; categoryId: number }
+  | { kind: "pocket"; row: Row }
+  | { kind: "spend"; pocketId: number }
   | { kind: "transaction"; transaction: Transaction };
 
 export function Budget(props: {
   month: string;
   setMonth: (month: string) => void;
   categories: Category[];
+  pockets: Pocket[];
 }) {
-  const { month, categories } = props;
+  const { month, categories, pockets } = props;
   const query = useMonth(month);
-  // Tied to its month: browser Back must not carry a dialog's values to another month.
-  const [opened, setOpened] = useState<{ month: string; dialog: Open } | null>(null);
-  const open = opened?.month === month ? opened.dialog : null;
-  const setOpen = (dialog: Open | null) => setOpened(dialog && { month, dialog });
+  const [view, setView] = useView();
+  const [open, setOpen] = useState<Open | null>(null);
+  const [detailId, setDetailId] = useState<number | null>(null);
+  // Browser Back must not carry an open dialog, and what was typed, to another month.
+  const [shownMonth, setShownMonth] = useState(month);
+  if (shownMonth !== month) {
+    setShownMonth(month);
+    setOpen(null);
+    setDetailId(null);
+  }
   const close = () => setOpen(null);
   const previous = shiftMonth(month, -1);
   const copyPrevious = useSave((target: string) =>
@@ -31,11 +43,18 @@ export function Budget(props: {
   );
 
   const data = query.data;
+  // `pockets` is already in display order: by category, then by name.
+  const rows = pockets.flatMap<Row>((pocket) => {
+    const item = data?.items.find((i) => i.pocket_id === pocket.id);
+    return item ? [{ ...item, pocket, remaining: item.budget - item.spent }] : [];
+  });
+  const pager = usePager(rows, 12, month);
   if (!data) return <PageState error={query.error} retry={() => query.refetch()} />;
 
   const left = data.total_budget - data.total_spent;
-  const budgeted = new Set(data.items.filter((i) => i.budgeted).map((i) => i.category_id));
-  const unbudgeted = categories.filter((category) => !budgeted.has(category.id));
+  const hasBudget = rows.some((row) => row.budgeted);
+  const detailRow = rows.find((row) => row.pocket_id === detailId);
+  const showDetail = (row: Row) => setDetailId(row.pocket_id);
 
   return (
     <div className="page" inert={query.isPlaceholderData}>
@@ -71,36 +90,41 @@ export function Budget(props: {
             <dd>{rupiah(data.total_budget)}</dd>
           </div>
           <div>
-            <dt>{data.finished ? "Berhasil ditabung" : "Bisa ditabung"}</dt>
+            <dt>{data.finished ? "Sisa untuk ditabung" : "Bisa ditabung"}</dt>
             <dd>{rupiah(data.savings)}</dd>
           </div>
         </dl>
       </section>
 
       <div className="section-head">
-        <h2>Per kategori</h2>
+        <h2>Kantong</h2>
         <div>
           <button type="button" className="button" onClick={() => setOpen({ kind: "categories" })}>
             <Shapes size={18} aria-hidden="true" />
             Kategori
           </button>
-          {budgeted.size > 0 && (
+          {hasBudget && (
             <button type="button" className="button" onClick={() => setOpen({ kind: "duplicate" })}>
               <Copy size={18} aria-hidden="true" />
               Duplikat
             </button>
           )}
-          <button type="button" className="button" aria-label="Tambah budget" onClick={() => setOpen({ kind: "add" })}>
+          <button
+            type="button"
+            className="button"
+            disabled={categories.length === 0}
+            onClick={() => setOpen({ kind: "add" })}
+          >
             <Plus size={18} aria-hidden="true" />
-            Tambah
+            Kantong
           </button>
         </div>
       </div>
 
-      {budgeted.size === 0 && (
+      {!hasBudget && (
         <div className="empty">
-          <h3>Belum ada budget untuk {monthName(month)}</h3>
-          <p>Salin rencana bulan lalu supaya tidak mengisi dari awal, atau tambah satu per satu.</p>
+          <h3>Belum ada kantong untuk {monthName(month)}</h3>
+          <p>Salin rencana bulan lalu supaya tidak mengisi dari awal, atau buat satu per satu.</p>
           <ErrorText error={copyPrevious.variables === month ? copyPrevious.error : null} />
           <button
             type="button"
@@ -114,107 +138,108 @@ export function Budget(props: {
         </div>
       )}
 
-      <ul className="budget-list">
-        {data.items.map((item) => {
-          const category = categories.find((c) => c.id === item.category_id);
-          if (!category) return null;
-          const remaining = item.budget - item.spent;
-          const transactions = data.transactions.filter((t) => t.category_id === category.id);
-          return (
-            <li key={category.id}>
-              <details>
-                <summary>
-                  <CategoryIcon category={category} />
-                  <span className="budget-name">
-                    <strong>{category.name}</strong>
-                    <small>
-                      {rupiah(item.spent)}{" "}
-                      {item.budgeted ? `dari ${rupiah(item.budget)}` : "tanpa budget"}
-                    </small>
+      {rows.length > 0 && <ViewToggle view={view} onChange={setView} />}
+      {rows.length > 0 &&
+        (view === "card" ? (
+          <ul className="card-list">
+            {pager.shown.map((row) => (
+              <li key={row.pocket_id}>
+                <button type="button" className="item-card" onClick={() => showDetail(row)}>
+                  <CategoryIcon category={row.pocket.category} />
+                  <span className="item-name">
+                    <strong>{row.pocket.name}</strong>
+                    <small>{row.pocket.category.name}</small>
                   </span>
-                  <span className="budget-left" data-over={remaining < 0 || undefined}>
-                    <small>
-                      {remaining < 0 && <TriangleAlert size={14} aria-hidden="true" />}
-                      {remaining < 0 ? "Lewat" : "Sisa"}
-                    </small>
-                    <strong>{rupiah(Math.abs(remaining))}</strong>
-                  </span>
-                  <ChevronDown className="chevron" size={18} aria-hidden="true" />
-                  <Meter spent={item.spent} budget={item.budget} label={`${category.name} terpakai`} />
-                </summary>
-                <div className="budget-detail">
-                  {transactions.length === 0 ? (
-                    <p>Belum ada pengeluaran di kategori ini.</p>
-                  ) : (
-                    <ul className="mini-list">
-                      {transactions.map((transaction) => (
-                        <li key={transaction.id}>
-                          <button
-                            type="button"
-                            onClick={() => setOpen({ kind: "transaction", transaction })}
-                          >
-                            <time dateTime={transaction.date}>{dayShort(transaction.date)}</time>
-                            <span>{transaction.note}</span>
-                            <b>{rupiah(transaction.amount)}</b>
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                  <div className="actions">
-                    <button
-                      type="button"
-                      className="button"
-                      onClick={() => setOpen({ kind: "budget", item })}
-                    >
-                      {item.budgeted ? "Ubah budget" : "Beri budget"}
-                    </button>
-                    <button
-                      type="button"
-                      className="button"
-                      onClick={() => setOpen({ kind: "spend", categoryId: category.id })}
-                    >
-                      Catat pengeluaran
-                    </button>
-                  </div>
-                </div>
-              </details>
-            </li>
-          );
-        })}
-      </ul>
+                  <Remaining row={row} />
+                  <Meter
+                    spent={row.spent}
+                    budget={row.budget}
+                    label={`${row.pocket.name} terpakai`}
+                  />
+                  <small className="wide">{usage(row)}</small>
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <div className="list-table">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Kantong</th>
+                  <th scope="col" className="text extra">Kategori</th>
+                  <th scope="col" className="extra">Budget</th>
+                  <th scope="col">Terpakai</th>
+                  <th scope="col">Sisa</th>
+                  <th scope="col" className="extra">Pemakaian</th>
+                </tr>
+              </thead>
+              <tbody>
+                {pager.shown.map((row) => (
+                  <tr key={row.pocket_id}>
+                    <td>
+                      <button type="button" className="row-button" onClick={() => showDetail(row)}>
+                        {row.pocket.name}
+                        <small className="brief">{row.pocket.category.name}</small>
+                      </button>
+                    </td>
+                    <td className="text extra">{row.pocket.category.name}</td>
+                    <td className="extra">{row.budgeted ? rupiah(row.budget) : "Tanpa budget"}</td>
+                    <td>{rupiah(row.spent)}</td>
+                    <td data-over={row.remaining < 0 || undefined}>{rupiah(row.remaining)}</td>
+                    <td className="extra">
+                      <Meter
+                        spent={row.spent}
+                        budget={row.budget}
+                        label={`${row.pocket.name} terpakai`}
+                      />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ))}
+      <Pager {...pager} />
 
+      {detailRow && (
+        <PocketDetail
+          row={detailRow}
+          transactions={data.transactions.filter((t) => t.pocket_id === detailRow.pocket_id)}
+          onOpen={setOpen}
+          onClose={() => setDetailId(null)}
+        />
+      )}
       {open?.kind === "income" && (
         <IncomeDialog month={month} income={data.income} onClose={close} />
       )}
       {open?.kind === "add" && (
-        <BudgetDialog month={month} categories={unbudgeted} onClose={close} />
+        <PocketDialog month={month} categories={categories} onClose={close} />
       )}
-      {open?.kind === "budget" && (
-        <BudgetDialog
+      {open?.kind === "pocket" && (
+        <PocketDialog
           month={month}
           categories={categories}
-          current={
-            open.item.budgeted
-              ? { category_id: open.item.category_id, amount: open.item.budget }
-              : undefined
-          }
-          initialCategoryId={open.item.category_id}
+          current={{
+            pocket: open.row.pocket,
+            amount: open.row.budget,
+            budgeted: open.row.budgeted,
+          }}
           onClose={close}
         />
       )}
       {open?.kind === "spend" && (
         <TransactionDialog
           month={month}
-          categories={categories}
-          categoryId={open.categoryId}
+          pockets={pockets}
+          pocketId={open.pocketId}
           onClose={close}
         />
       )}
       {open?.kind === "transaction" && (
         <TransactionDialog
           month={month}
-          categories={categories}
+          pockets={pockets}
           current={open.transaction}
           onClose={close}
         />
@@ -234,5 +259,74 @@ export function Budget(props: {
         <CategoriesDialog categories={categories} onClose={close} />
       )}
     </div>
+  );
+}
+
+const usage = (row: Row) =>
+  row.budgeted
+    ? `Terpakai ${rupiah(row.spent)} dari ${rupiah(row.budget)}`
+    : `Terpakai ${rupiah(row.spent)}, tanpa budget`;
+
+function Remaining({ row }: { row: Row }) {
+  const over = row.remaining < 0;
+  return (
+    <span className="item-side" data-over={over || undefined}>
+      <small>
+        {over && <TriangleAlert size={14} aria-hidden="true" />}
+        {over ? "Lewat" : "Sisa"}
+      </small>
+      <strong>{rupiah(Math.abs(row.remaining))}</strong>
+    </span>
+  );
+}
+
+function PocketDetail(props: {
+  row: Row;
+  transactions: Transaction[];
+  onOpen: (dialog: Open) => void;
+  onClose: () => void;
+}) {
+  const { row, transactions, onOpen } = props;
+  const pager = usePager(transactions, 5);
+  return (
+    <Dialog title={row.pocket.name} busy={false} onClose={props.onClose}>
+      <div className="detail-head">
+        <CategoryIcon category={row.pocket.category} />
+        <span className="item-name">
+          <strong>{row.pocket.category.name}</strong>
+          <small>{usage(row)}</small>
+        </span>
+        <Remaining row={row} />
+        <Meter spent={row.spent} budget={row.budget} label="Terpakai" />
+      </div>
+      {transactions.length === 0 ? (
+        <p className="empty-note">Belum ada pengeluaran dari kantong ini.</p>
+      ) : (
+        <ul className={pager.pages > 1 ? "mini-list detail-list" : "mini-list"}>
+          {pager.shown.map((transaction) => (
+            <li key={transaction.id}>
+              <button type="button" onClick={() => onOpen({ kind: "transaction", transaction })}>
+                <time dateTime={transaction.date}>{dayShort(transaction.date)}</time>
+                <span>{transaction.note}</span>
+                <b>{rupiah(transaction.amount)}</b>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <Pager {...pager} />
+      <div className="actions">
+        <button type="button" className="button" onClick={() => onOpen({ kind: "pocket", row })}>
+          {row.budgeted ? "Ubah kantong" : "Beri budget"}
+        </button>
+        <button
+          type="button"
+          className="button primary"
+          onClick={() => onOpen({ kind: "spend", pocketId: row.pocket_id })}
+        >
+          Catat pengeluaran
+        </button>
+      </div>
+    </Dialog>
   );
 }

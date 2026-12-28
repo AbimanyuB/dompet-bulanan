@@ -1,63 +1,41 @@
 import {
-  ChartColumn, ChevronLeft, ChevronRight, LogOut, Moon, Plus, ReceiptText, Sun, WalletCards,
+  ChartColumn, LogOut, PiggyBank, Plus, ReceiptText, Wallet, WalletCards,
 } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Navigate, NavLink, Route, Routes, useSearchParams } from "react-router-dom";
-import { api, useCategories, useMe } from "./api";
+import { api, useCategories, useMe, usePockets, type Pocket } from "./api";
+import { AppearanceButton, useAppearance, type Appearance } from "./appearance";
 import { TransactionDialog } from "./dialogs";
-import { monthName, shiftMonth, today } from "./format";
+import { today } from "./format";
 import { Login } from "./Login";
+import { MonthPicker } from "./MonthPicker";
 import { Analytics } from "./pages/Analytics";
 import { Budget } from "./pages/Budget";
+import { Savings } from "./pages/Savings";
 import { Transactions } from "./pages/Transactions";
 import { PageState } from "./ui";
-
-export type Theme = "light" | "dark";
 
 const PAGES = [
   { path: "/", label: "Budget", icon: WalletCards },
   { path: "/transaksi", label: "Transaksi", icon: ReceiptText },
+  { path: "/tabungan", label: "Tabungan", icon: PiggyBank },
   { path: "/analitik", label: "Analitik", icon: ChartColumn },
 ];
-
-function useTheme() {
-  const [theme, setTheme] = useState(document.documentElement.dataset.theme as Theme);
-  useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    document
-      .querySelector('meta[name="theme-color"]')
-      ?.setAttribute("content", getComputedStyle(document.body).backgroundColor);
-  }, [theme]);
-  const toggle = () => {
-    const next = theme === "dark" ? "light" : "dark";
-    localStorage.setItem("theme", next);
-    setTheme(next);
-  };
-  return [theme, toggle] as const;
-}
 
 export function Brand() {
   return (
     <span className="brand">
-      <img src="/favicon.svg" alt="" width={32} height={32} />
-      Cukup
+      <span className="brand-mark" aria-hidden="true">
+        <Wallet size={20} />
+      </span>
+      Dompet Bulanan
     </span>
   );
 }
 
-export function ThemeToggle({ theme, onToggle }: { theme: Theme; onToggle: () => void }) {
-  const Icon = theme === "dark" ? Sun : Moon;
-  const label = theme === "dark" ? "Pakai mode terang" : "Pakai mode gelap";
-  return (
-    <button type="button" className="icon-button" onClick={onToggle} aria-label={label} title={label}>
-      <Icon size={20} aria-hidden="true" />
-    </button>
-  );
-}
-
 export function App() {
-  const [theme, toggleTheme] = useTheme();
+  const appearance = useAppearance();
   const me = useMe();
   const client = useQueryClient();
   const signedIn = !!me.data;
@@ -72,11 +50,11 @@ export function App() {
         <PageState error={me.error} retry={() => me.refetch()} />
       </main>
     );
-  if (!me.data) return <Login theme={theme} onToggleTheme={toggleTheme} />;
-  return <Shell theme={theme} onToggleTheme={toggleTheme} name={me.data.name} />;
+  if (!me.data) return <Login appearance={appearance} />;
+  return <Shell appearance={appearance} name={me.data.name} />;
 }
 
-function Shell(props: { theme: Theme; onToggleTheme: () => void; name: string }) {
+function Shell(props: { appearance: Appearance; name: string }) {
   const [params, setParams] = useSearchParams();
   const requested = params.get("bulan") ?? "";
   const month = /^20\d{2}-(0[1-9]|1[0-2])$/.test(requested) ? requested : today().slice(0, 7);
@@ -85,7 +63,15 @@ function Shell(props: { theme: Theme; onToggleTheme: () => void; name: string })
   const [signOutFailed, setSignOutFailed] = useState(false);
   const categories = useCategories();
   const client = useQueryClient();
-  const list = categories.data ?? [];
+  const pocketQuery = usePockets();
+  const pockets = useMemo<Pocket[]>(
+    () =>
+      (pocketQuery.data ?? []).flatMap(({ id, name, category_id }) => {
+        const category = categories.data?.find((c) => c.id === category_id);
+        return category ? [{ id, name, category }] : [];
+      }),
+    [pocketQuery.data, categories.data],
+  );
 
   const signOut = () => {
     setSignOutFailed(false);
@@ -111,36 +97,18 @@ function Shell(props: { theme: Theme; onToggleTheme: () => void; name: string })
       </aside>
 
       <header className="topbar">
-        <div className="month-switch">
-          <button
-            type="button"
-            className="icon-button"
-            aria-label="Bulan sebelumnya"
-            onClick={() => setMonth(shiftMonth(month, -1))}
-          >
-            <ChevronLeft size={20} aria-hidden="true" />
-          </button>
-          <strong aria-live="polite">{monthName(month)}</strong>
-          <button
-            type="button"
-            className="icon-button"
-            aria-label="Bulan berikutnya"
-            onClick={() => setMonth(shiftMonth(month, 1))}
-          >
-            <ChevronRight size={20} aria-hidden="true" />
-          </button>
-        </div>
+        <MonthPicker month={month} onChange={setMonth} />
         <div className="topbar-actions">
           <button
             type="button"
             className="button primary add"
-            disabled={list.length === 0}
+            disabled={!pocketQuery.data}
             onClick={() => setAdding(true)}
           >
             <Plus size={20} aria-hidden="true" />
             <span>Catat pengeluaran</span>
           </button>
-          <ThemeToggle theme={props.theme} onToggle={props.onToggleTheme} />
+          <AppearanceButton appearance={props.appearance} />
           <button
             type="button"
             className="icon-button"
@@ -159,20 +127,27 @@ function Shell(props: { theme: Theme; onToggleTheme: () => void; name: string })
       </header>
 
       <main className="content">
-        {categories.data ? (
+        {categories.data && pocketQuery.data ? (
           <Routes>
-            <Route path="/" element={<Budget month={month} setMonth={setMonth} categories={list} />} />
-            <Route path="/transaksi" element={<Transactions month={month} categories={list} />} />
-            <Route path="/analitik" element={<Analytics month={month} categories={list} />} />
+            <Route path="/" element={<Budget month={month} setMonth={setMonth} categories={categories.data} pockets={pockets} />} />
+            <Route path="/transaksi" element={<Transactions month={month} pockets={pockets} />} />
+            <Route path="/tabungan" element={<Savings month={month} />} />
+            <Route path="/analitik" element={<Analytics month={month} pockets={pockets} />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         ) : (
-          <PageState error={categories.error} retry={() => categories.refetch()} />
+          <PageState
+            error={categories.error ?? pocketQuery.error}
+            retry={() => {
+              categories.refetch();
+              pocketQuery.refetch();
+            }}
+          />
         )}
       </main>
 
       {adding && (
-        <TransactionDialog month={month} categories={list} onClose={() => setAdding(false)} />
+        <TransactionDialog month={month} pockets={pockets} onClose={() => setAdding(false)} />
       )}
     </div>
   );
