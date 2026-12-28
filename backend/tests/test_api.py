@@ -175,6 +175,7 @@ def test_removing_a_pocket_takes_only_this_months_transactions(client):
 
 
 def test_savings_goal_lifecycle(client):
+    income(client, 1000)
     goal = {
         "name": "Dana darurat",
         "target": 1000,
@@ -238,6 +239,7 @@ def test_deposits_use_up_what_can_be_saved(client):
 
 
 def test_a_goal_never_goes_below_zero(client):
+    income(client, 1000)
     url = make_goal(client)
     deposit = {"date": "2026-12-05", "amount": 100, "note": "Setoran"}
     take = deposit | {"withdrawal": True}
@@ -252,6 +254,45 @@ def test_a_goal_never_goes_below_zero(client):
     changed = client.put(f"/api/deposits/{deposit_id}", json=deposit | {"amount": 59})
     assert changed.status_code == 409
     assert client.get("/api/goals").json()[0]["saved"] == 40
+
+
+def test_deposits_cannot_exceed_what_the_month_has_left(client):
+    income(client, 1000)
+    budget(client, 300)
+    spend(client, 100)
+    url = make_goal(client)
+    deposit = {"date": "2026-12-05", "amount": 701, "note": "Setoran"}
+    refused = client.post(url, json=deposit)
+    assert refused.status_code == 409
+    assert "Rp700" in refused.json()["detail"]
+    assert month(client)["deposited"] == 0
+    assert client.post(url, json=deposit | {"amount": 700}).status_code == 204
+    assert month(client)["available"] == 0
+    assert client.post(url, json=deposit | {"amount": 1}).status_code == 409
+    # Next month has no income yet, so it has nothing to save either.
+    assert client.post(url, json=deposit | {"date": "2027-01-05"}).status_code == 409
+    [saved] = client.get("/api/goals").json()[0]["deposits"]
+    one = f"/api/deposits/{saved['id']}"
+    assert client.put(one, json=deposit | {"date": "2027-01-05", "amount": 5}).status_code == 409
+    # Spending later can push the month over; a deposit may then shrink but not grow.
+    spend(client, 500)
+    assert month(client)["available"] == -300
+    assert client.put(one, json=deposit | {"amount": 701}).status_code == 409
+    assert client.put(one, json=deposit | {"amount": 600}).status_code == 204
+    assert month(client)["available"] == -200
+    # Taking money out helps; undoing that would make it worse again.
+    client.post(url, json=deposit | {"amount": 50, "withdrawal": True})
+    taken = next(d for d in client.get("/api/goals").json()[0]["deposits"] if d["withdrawal"])
+    assert client.delete(f"/api/deposits/{taken['id']}").status_code == 409
+
+
+def test_savings_from_before_the_app_are_not_limited(client):
+    income(client, 1000)
+    url = make_goal(client)
+    old = {"date": "2026-10-05", "amount": 9000, "note": "Saldo awal"}
+    assert client.post(url, json=old).status_code == 204
+    assert client.get("/api/goals").json()[0]["saved"] == 9000
+    assert month(client)["available"] == 1000
 
 
 def test_income_sources_add_up_and_are_copied(client):
