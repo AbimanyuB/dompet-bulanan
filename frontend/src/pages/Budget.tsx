@@ -4,7 +4,7 @@ import {
   api, useMonth, useSave, type BudgetItem, type Category, type MonthData, type Pending, type Pocket, type Transaction,
 } from "../api";
 import {
-  CategoriesDialog, DuplicateDialog, IncomeDialog, PocketDialog, TransactionDialog,
+  CategoriesDialog, DuplicateDialog, IncomeDialog, PocketDialog, RemovePocketDialog, TransactionDialog,
 } from "../dialogs";
 import { dayShort, daysUntil, monthName, percent, rupiah, shiftMonth, today } from "../format";
 import { TransferDialog } from "../TransferDialog";
@@ -15,7 +15,7 @@ import {
 type Row = BudgetItem & { pocket: Pocket; remaining: number; pace: string | null };
 type Open =
   | { kind: "income" | "add" | "duplicate" | "categories" }
-  | { kind: "pocket"; row: Row }
+  | { kind: "pocket" | "remove"; row: Row }
   | { kind: "spend" | "transfer"; pocketId: number }
   | { kind: "pending"; pending: Pending }
   | { kind: "transaction"; transaction: Transaction };
@@ -252,6 +252,18 @@ export function Budget(props: {
           onClose={close}
         />
       )}
+      {open?.kind === "remove" && (
+        <RemovePocketDialog
+          month={month}
+          pocket={open.row.pocket}
+          transactions={data.transactions.filter((t) => t.pocket_id === open.row.pocket_id)}
+          onClose={close}
+          onRemoved={() => {
+            close();
+            setDetailId(null);
+          }}
+        />
+      )}
       {open?.kind === "spend" && (
         <TransactionDialog
           month={month}
@@ -445,6 +457,13 @@ function PocketDetail(props: {
       )}
       <Pager {...pager} />
       <div className="actions">
+        <button
+          type="button"
+          className="button danger"
+          onClick={() => onOpen({ kind: "remove", row })}
+        >
+          Hapus
+        </button>
         <button type="button" className="button" onClick={() => onOpen({ kind: "pocket", row })}>
           {row.budgeted ? "Ubah kantong" : "Beri budget"}
         </button>

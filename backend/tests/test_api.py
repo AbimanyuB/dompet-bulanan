@@ -150,18 +150,27 @@ def test_pockets_share_a_category_but_not_a_name(client):
     assert client.get("/api/months/2026-12").json()["total_budget"] == 1000
 
 
-def test_removed_pocket_survives_while_it_has_history(client):
+def test_removing_a_pocket_takes_only_this_months_transactions(client):
     url = "/api/months/2026-12/pockets"
     body = {"name": "Kado", "category_id": 1, "amount": 500}
     pocket_id = client.post(url, json=body).json()["id"]
-    transaction_id = spend(client, 100, pocket_id)
     names = lambda: [p["name"] for p in client.get("/api/pockets").json()]
-    assert client.delete(f"{url}/{pocket_id}").status_code == 204
+    spend(client, 100, pocket_id)
+    spend(client, 200, pocket_id, date="2026-12-31")
+    spend(client, 7, pocket_id, date="2026-11-30")
+    spend(client, 9, 2)
+    # Only what was shown and agreed to is deleted.
+    for agreed in ("", "?transactions=1", "?transactions=3"):
+        assert client.delete(f"{url}/{pocket_id}{agreed}").status_code == 409
+    assert month(client)["total_spent"] == 309
+    assert client.delete(f"{url}/{pocket_id}?transactions=2").status_code == 204
+    assert (month(client)["total_spent"], month(client)["total_budget"]) == (9, 0)
+    assert client.delete(f"{url}/{pocket_id}").status_code == 404
+    assert month(client, "2026-11")["total_spent"] == 7
     assert "Kado" in names()
-    assert client.get("/api/months/2026-12").json()["total_spent"] == 100
-    client.delete(f"/api/transactions/{transaction_id}")
-    client.post(url, json=body)
-    client.delete(f"{url}/{pocket_id}")
+    # Works without a budget too, and the last use takes the pocket with it.
+    november = f"/api/months/2026-11/pockets/{pocket_id}?transactions=1"
+    assert client.delete(november).status_code == 204
     assert "Kado" not in names()
 
 
