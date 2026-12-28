@@ -1,6 +1,6 @@
 # Dompet Bulanan
 
-**Live:** https://cukup-livid.vercel.app (hanya akun terdaftar yang bisa masuk)
+**Live:** https://dompet.abimanyubhamakerti.my.id (hanya akun terdaftar yang bisa masuk)
 
 Aplikasi budgeting bulanan untuk dipakai bersama di desktop dan mobile. Bagi uang ke kantong, catat pengeluaran, pantau target tabungan, lalu dapatkan rekomendasi budget untuk bulan berikutnya.
 
