@@ -1,5 +1,5 @@
 import {
-  ChartColumn, ChevronLeft, ChevronRight, LogOut, PiggyBank, Plus, ReceiptText, Wallet, WalletCards,
+  ChartColumn, LogOut, PiggyBank, Plus, ReceiptText, Wallet, WalletCards,
 } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
@@ -7,8 +7,9 @@ import { Navigate, NavLink, Route, Routes, useSearchParams } from "react-router-
 import { api, useCategories, useMe, usePockets, type Pocket } from "./api";
 import { AppearanceButton, useAppearance, type Appearance } from "./appearance";
 import { TransactionDialog } from "./dialogs";
-import { monthName, shiftMonth, today } from "./format";
+import { today } from "./format";
 import { Login } from "./Login";
+import { MonthPicker } from "./MonthPicker";
 import { Analytics } from "./pages/Analytics";
 import { Budget } from "./pages/Budget";
 import { Savings } from "./pages/Savings";
@@ -96,25 +97,7 @@ function Shell(props: { appearance: Appearance; name: string }) {
       </aside>
 
       <header className="topbar">
-        <div className="month-switch">
-          <button
-            type="button"
-            className="icon-button"
-            aria-label="Bulan sebelumnya"
-            onClick={() => setMonth(shiftMonth(month, -1))}
-          >
-            <ChevronLeft size={20} aria-hidden="true" />
-          </button>
-          <strong aria-live="polite">{monthName(month)}</strong>
-          <button
-            type="button"
-            className="icon-button"
-            aria-label="Bulan berikutnya"
-            onClick={() => setMonth(shiftMonth(month, 1))}
-          >
-            <ChevronRight size={20} aria-hidden="true" />
-          </button>
-        </div>
+        <MonthPicker month={month} onChange={setMonth} />
         <div className="topbar-actions">
           <button
             type="button"
