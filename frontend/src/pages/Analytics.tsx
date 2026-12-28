@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowUp, Equal } from "lucide-react";
-import { useMonth, useAnalytics, type Category, type Recommendation, type TrendPoint } from "../api";
+import { useMonth, useAnalytics, type Pocket, type Recommendation, type TrendPoint } from "../api";
 import { monthName, percent, rupiah, rupiahShort } from "../format";
 import { CategoryIcon, PageState } from "../ui";
 
@@ -23,7 +23,7 @@ function Legend({ reserved }: { reserved: boolean }) {
   );
 }
 
-export function Analytics({ month, categories }: { month: string; categories: Category[] }) {
+export function Analytics({ month, pockets }: { month: string; pockets: Pocket[] }) {
   const monthQuery = useMonth(month);
   const query = useAnalytics(month);
   const data = query.data;
@@ -41,7 +41,14 @@ export function Analytics({ month, categories }: { month: string; categories: Ca
 
   const parts = split({ income: current.income, spent: current.total_spent, savings: current.savings });
   const whole = parts.reduce((total, part) => total + part.value, 0);
-  const spending = current.items.filter((i) => i.spent > 0).sort((a, b) => b.spent - a.spent);
+  const byCategory = new Map<string, number>();
+  for (const item of current.items) {
+    const name = pockets.find((pocket) => pocket.id === item.pocket_id)?.category.name;
+    if (name && item.spent > 0) byCategory.set(name, (byCategory.get(name) ?? 0) + item.spent);
+  }
+  const spending = [...byCategory]
+    .map(([name, spent]) => ({ name, spent }))
+    .sort((a, b) => b.spent - a.spent);
   const top = spending[0]?.spent ?? 1;
 
   return (
@@ -61,7 +68,7 @@ export function Analytics({ month, categories }: { month: string; categories: Ca
             <dd className="note">{percent(current.total_spent, current.income)} dari pemasukan</dd>
           </div>
           <div>
-            <dt>{current.finished ? "Berhasil ditabung" : "Bisa ditabung"}</dt>
+            <dt>{current.finished ? "Sisa untuk ditabung" : "Bisa ditabung"}</dt>
             <dd>{rupiah(current.savings)}</dd>
             <dd className="note">
               {current.finished ? "Pemasukan dikurangi pengeluaran" : "Jika semua sisa budget terpakai"}
@@ -92,29 +99,26 @@ export function Analytics({ month, categories }: { month: string; categories: Ca
       <Trend points={data.trend} />
 
       <section className="card">
-        <h2>Uang paling banyak dipakai untuk</h2>
+        <h2>Pengeluaran per kategori</h2>
         {spending.length === 0 ? (
           <p>Belum ada pengeluaran bulan ini.</p>
         ) : (
           <ul className="bars">
-            {spending.map((item) => {
-              const category = categories.find((c) => c.id === item.category_id);
-              return (
-                <li key={item.category_id}>
-                  <span>{category?.name}</span>
+            {spending.map((item) => (
+                <li key={item.name}>
+                  <span>{item.name}</span>
                   <span className="bar">
                     <i style={{ width: `${(item.spent / top) * 100}%` }} />
                   </span>
                   <b>{rupiah(item.spent)}</b>
                   <small>{percent(item.spent, current.total_spent)}</small>
                 </li>
-              );
-            })}
+            ))}
           </ul>
         )}
       </section>
 
-      <Recommendations data={data.recommendation} categories={categories} />
+      <Recommendations data={data.recommendation} pockets={pockets} />
     </div>
   );
 }
@@ -206,7 +210,7 @@ const ACTIONS = {
   keep: { icon: Equal, label: "Tetap" },
 };
 
-function Recommendations({ data, categories }: { data: Recommendation; categories: Category[] }) {
+function Recommendations({ data, pockets }: { data: Recommendation; pockets: Pocket[] }) {
   return (
     <section className="card">
       <h2>Rekomendasi untuk {monthName(data.target_month)}</h2>
@@ -221,7 +225,7 @@ function Recommendations({ data, categories }: { data: Recommendation; categorie
             ) : data.projected_savings < 0 ? (
               <>
                 , pengeluaran akan melebihi pemasukan{" "}
-                <strong>{rupiah(-data.projected_savings)}</strong>. Pangkas kategori terbesar dulu.
+                <strong>{rupiah(-data.projected_savings)}</strong>. Pangkas kantong terbesar dulu.
               </>
             ) : (
               <>
@@ -235,13 +239,13 @@ function Recommendations({ data, categories }: { data: Recommendation; categorie
           </p>
           <ul className="recommendations">
             {data.items.map((item) => {
-              const category = categories.find((c) => c.id === item.category_id);
+              const pocket = pockets.find((p) => p.id === item.pocket_id);
               const { icon: Icon, label } = ACTIONS[item.action];
               return (
-                <li key={item.category_id}>
-                  {category && <CategoryIcon category={category} />}
+                <li key={item.pocket_id}>
+                  {pocket && <CategoryIcon category={pocket.category} />}
                   <span>
-                    <strong>{category?.name}</strong>
+                    <strong>{pocket?.name}</strong>
                     <small>{item.reason}</small>
                   </span>
                   <span className="suggestion">

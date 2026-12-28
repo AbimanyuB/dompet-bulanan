@@ -3,9 +3,11 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 export type User = { email: string; name: string; picture: string | null };
 export type CategoryInput = { name: string; icon: string; color: string };
 export type Category = CategoryInput & { id: number };
-export type TransactionInput = { date: string; category_id: number; amount: number; note: string };
+/** An envelope of money inside a category, such as weekly cooking under food. */
+export type Pocket = { id: number; name: string; category: Category };
+export type TransactionInput = { date: string; pocket_id: number; amount: number; note: string };
 export type Transaction = TransactionInput & { id: number };
-export type BudgetItem = { category_id: number; budgeted: boolean; budget: number; spent: number };
+export type BudgetItem = { pocket_id: number; budgeted: boolean; budget: number; spent: number };
 export type MonthData = {
   month: string;
   income: number;
@@ -28,7 +30,7 @@ export type Recommendation = {
   months_used: string[];
   in_progress: boolean;
   items: {
-    category_id: number;
+    pocket_id: number;
     budget: number;
     suggested: number;
     action: "increase" | "decrease" | "keep";
@@ -40,6 +42,17 @@ export type Recommendation = {
   savings_target: number;
   savings_gap: number;
 };
+
+export type Milestone = { name: string; amount: number };
+export type DepositInput = { date: string; amount: number; note: string };
+export type Deposit = DepositInput & { id: number };
+export type GoalInput = {
+  name: string;
+  target: number;
+  target_date: string | null;
+  milestones: Milestone[];
+};
+export type Goal = GoalInput & { id: number; saved: number; deposits: Deposit[] };
 
 export class ApiError extends Error {
   constructor(
@@ -91,6 +104,15 @@ export const useMe = () =>
 
 export const useCategories = () =>
   useQuery({ queryKey: ["categories"], queryFn: () => api<Category[]>("/categories") });
+
+export const usePockets = () =>
+  useQuery({
+    queryKey: ["pockets"],
+    queryFn: () => api<{ id: number; name: string; category_id: number }[]>("/pockets"),
+  });
+
+export const useGoals = () =>
+  useQuery({ queryKey: ["goals"], queryFn: () => api<Goal[]>("/goals") });
 
 export const useMonth = (month: string) =>
   useQuery({

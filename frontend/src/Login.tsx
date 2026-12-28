@@ -1,7 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { api, type User } from "./api";
-import { Brand, ThemeToggle, type Theme } from "./App";
+import { AppearanceButton, type Appearance } from "./appearance";
+import { Brand } from "./App";
 import { ErrorText } from "./ui";
 
 type GoogleId = {
@@ -31,7 +32,7 @@ function loadGoogle(): Promise<GoogleId> {
   });
 }
 
-export function Login({ theme, onToggleTheme }: { theme: Theme; onToggleTheme: () => void }) {
+export function Login({ appearance }: { appearance: Appearance }) {
   const client = useQueryClient();
   const button = useRef<HTMLDivElement>(null);
   const [error, setError] = useState<Error | null>(null);
@@ -61,26 +62,26 @@ export function Login({ theme, onToggleTheme }: { theme: Theme; onToggleTheme: (
     if (!setup.data || !button.current) return;
     button.current.replaceChildren();
     setup.data.renderButton(button.current, {
-      theme: theme === "dark" ? "filled_black" : "outline",
+      theme: appearance.mode === "dark" ? "filled_black" : "outline",
       size: "large",
       shape: "pill",
       text: "signin_with",
       locale: "id",
       width: 280,
     });
-  }, [setup.data, theme]);
+  }, [setup.data, appearance.mode]);
 
   return (
     <main className="login">
       <div className="login-card">
         <Brand />
         <h1>Tahu sisa uang bulan ini, tanpa menebak.</h1>
-        <p>Susun budget per kategori, catat pengeluaran, dan lihat berapa yang bisa ditabung.</p>
+        <p>Bagi uang ke kantong, catat pengeluaran, dan pantau target tabungan bersama.</p>
         <div className="google" ref={button} />
         <ErrorText error={error ?? setup.error} />
         <small>Hanya akun Google yang terdaftar yang bisa masuk.</small>
       </div>
-      <ThemeToggle theme={theme} onToggle={onToggleTheme} />
+      <AppearanceButton appearance={appearance} />
     </main>
   );
 }

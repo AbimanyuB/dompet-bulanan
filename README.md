@@ -1,8 +1,8 @@
-# Cukup
+# Dompet Bulanan
 
 **Live:** https://cukup-livid.vercel.app (hanya akun terdaftar yang bisa masuk)
 
-Aplikasi budgeting bulanan untuk dipakai bersama di desktop dan mobile. Susun budget per kategori, catat pengeluaran, lihat sisa uang, lalu dapatkan rekomendasi budget untuk bulan berikutnya.
+Aplikasi budgeting bulanan untuk dipakai bersama di desktop dan mobile. Bagi uang ke kantong, catat pengeluaran, pantau target tabungan, lalu dapatkan rekomendasi budget untuk bulan berikutnya.
 
 | Terang | Gelap |
 | --- | --- |
@@ -17,13 +17,17 @@ Aplikasi budgeting bulanan untuk dipakai bersama di desktop dan mobile. Susun bu
 
 ## Fitur
 
-- **Budget per kategori**: jumlah budget, terpakai, sisa, dan daftar pemakaiannya.
-- **Transaksi**: catat, ubah, hapus, dan saring pengeluaran per kategori.
-- **Duplikat budget**: salin pemasukan dan semua budget ke bulan lain. Transaksi tidak ikut, dan bulan yang sudah terisi hanya ditimpa setelah dikonfirmasi.
-- **Analitik bulanan**: total budget, pengeluaran, uang yang bisa ditabung, tren enam bulan, dan kategori terbesar.
-- **Rekomendasi bulan depan**: saran naik, turun, atau tetap untuk tiap kategori, lengkap dengan alasannya.
+- **Kantong**: uang dibagi ke kantong seperti "Masak mingguan" di dalam kategori seperti "Makanan". Tiap kantong punya budget, terpakai, sisa, dan daftar pemakaiannya.
+- **Tabungan**: target jumlah dan tanggal, milestone, serta catatan setoran. Terpisah dari budget, jadi setoran tidak dihitung sebagai pengeluaran.
+- **Tampilan card atau tabel** untuk semua daftar, dengan detail di popup dan pagination.
+- **Transaksi**: catat, ubah, hapus, dan saring pengeluaran per kategori atau kantong.
+- **Duplikat budget**: salin pemasukan dan semua kantong ke bulan lain. Transaksi tidak ikut, dan bulan yang sudah terisi hanya ditimpa setelah dikonfirmasi.
+- **Analitik bulanan**: total budget, pengeluaran, uang yang bisa ditabung, tren enam bulan, dan pengeluaran per kategori.
+- **Rekomendasi bulan depan**: saran naik, turun, atau tetap untuk tiap kantong, lengkap dengan alasannya.
 - **Login Google** yang hanya menerima akun terdaftar. Semua akun terdaftar melihat dan mengubah data yang sama.
-- **Mode terang dan gelap** dengan warna pastel.
+- **Tema**: mode terang dan gelap, dengan lima pilihan warna pastel.
+
+![Halaman tabungan](docs/screenshots/savings.png)
 
 ![Halaman analitik](docs/screenshots/analytics.png)
 
@@ -40,31 +44,33 @@ Aplikasi budgeting bulanan untuk dipakai bersama di desktop dan mobile. Susun bu
 
 ```
 frontend/src/
-  pages/          Budget, Transaksi, Analitik
+  pages/          Budget, Transaksi, Tabungan, Analitik
   dialogs.tsx     Semua form
+  appearance.tsx  Pilihan mode dan warna tema
   api.ts          Tipe data, fetch, dan query
   styles.css      Token warna dan tampilan
 backend/
   main.py         Route API
   auth.py         Login Google dan sesi
   insights.py     Perhitungan tabungan dan rekomendasi
-  db.py           Model dan koneksi database
+  db.py           Model, koneksi, dan migrasi database
 vercel.json       Routing: /api/* ke backend, sisanya ke frontend
 ```
 
 ## Cara pakai
 
 1. Masuk dengan akun Google yang terdaftar.
-2. Isi **Pemasukan** bulan ini, lalu tekan **Tambah** untuk memberi budget pada tiap kategori.
+2. Isi **Pemasukan** bulan ini, lalu tekan **+ Kantong** untuk membuat kantong: isi nama, kategori, dan budgetnya.
 3. Setiap belanja, tekan **Catat pengeluaran** (tombol **+** di mobile).
-4. Buka sebuah kategori untuk melihat uangnya dipakai untuk apa saja.
-5. Buka **Analitik** untuk melihat ringkasan dan rekomendasi.
-6. Akhir bulan, tekan **Duplikat** supaya bulan berikutnya tidak perlu diisi ulang.
+4. Tekan sebuah kantong untuk melihat uangnya dipakai untuk apa saja.
+5. Buka **Tabungan** untuk membuat target dan milestone, lalu catat setiap setoran.
+6. Buka **Analitik** untuk melihat ringkasan dan rekomendasi.
+7. Akhir bulan, tekan **Duplikat** supaya bulan berikutnya tidak perlu diisi ulang.
 
 ### Cara angkanya dihitung
 
 - **Bisa ditabung** (bulan berjalan) = pemasukan dikurangi pengeluaran dan sisa budget yang belum terpakai.
-- **Berhasil ditabung** (bulan selesai) = pemasukan dikurangi pengeluaran.
+- **Sisa untuk ditabung** (bulan selesai) = pemasukan dikurangi pengeluaran.
 - **Rekomendasi** = rata-rata pengeluaran dari bulan yang sudah selesai (paling banyak tiga bulan terakhir), ditambah cadangan 5%, dibulatkan ke atas ke Rp10.000. Budget yang sudah pas tidak diubah. Bulan berjalan hanya bisa menaikkan saran, karena pengeluarannya belum lengkap.
 - **Target menabung** = 20% dari pemasukan.
 
@@ -108,7 +114,7 @@ npm install
 npm run dev
 ```
 
-Buka http://localhost:5173. Tabel dan kategori awal dibuat otomatis. Dokumentasi API ada di http://localhost:8000/api/docs.
+Buka http://localhost:5173. Tabel dan kategori awal dibuat otomatis, dan database versi lama dimigrasikan saat backend pertama kali jalan. Dokumentasi API ada di http://localhost:8000/api/docs.
 
 ### Test
 

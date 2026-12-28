@@ -1,3 +1,5 @@
+import re
+
 import pytest
 from google.auth.exceptions import TransportError
 
@@ -21,12 +23,12 @@ def test_every_data_route_needs_a_session(anonymous):
     for path, methods in anonymous.app.openapi()["paths"].items():
         if path in public:
             continue
-        url = path.replace("{month}", "2026-12").replace("{category_id}", "1")
-        url = url.replace("{transaction_id}", "1")
+        url = path.replace("{month}", "2026-12")
+        url = re.sub(r"{\w+}", "1", url)
         for method in methods:
             assert anonymous.request(method, url, json={}).status_code == 401, (method, path)
             checked += 1
-    assert checked >= 12
+    assert checked >= 20
 
 
 def test_allowlisted_account_signs_in_and_out(anonymous, monkeypatch):

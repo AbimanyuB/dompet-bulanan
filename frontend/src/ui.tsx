@@ -1,6 +1,6 @@
 import {
-  Baby, BookOpen, Car, Clapperboard, Coffee, Gift, HeartPulse, House, PawPrint, Plane,
-  ReceiptText, Shirt, ShoppingCart, Tag, TriangleAlert, Utensils, Wallet, X, type LucideIcon,
+  Baby, BookOpen, Car, ChevronLeft, ChevronRight, Clapperboard, Coffee, Gift, HeartPulse, House, PawPrint, Plane,
+  LayoutGrid, ReceiptText, Shirt, Table2, ShoppingCart, Tag, TriangleAlert, Utensils, Wallet, X, type LucideIcon,
 } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { Category } from "./api";
@@ -132,10 +132,13 @@ export function MoneyInput({
   value,
   onChange,
   autoFocus,
+  label,
 }: {
   value: number | null;
   onChange: (value: number | null) => void;
   autoFocus?: boolean;
+  /** Only needed when the input is not inside a Field. */
+  label?: string;
 }) {
   const ref = useRef<HTMLInputElement>(null);
   const digitsAfterCaret = useRef(0);
@@ -159,6 +162,7 @@ export function MoneyInput({
         inputMode="numeric"
         autoComplete="off"
         placeholder="0"
+        aria-label={label}
         required
         data-autofocus={autoFocus || undefined}
         ref={ref}
@@ -245,5 +249,76 @@ export function PageState({ error, retry }: { error: Error | null; retry: () => 
         Coba lagi
       </button>
     </div>
+  );
+}
+
+export type View = "card" | "table";
+
+/** Card or table, remembered on this device for every list. */
+export function useView() {
+  const [view, setView] = useState<View>(() =>
+    localStorage.getItem("view") === "table" ? "table" : "card",
+  );
+  const change = (next: View) => {
+    localStorage.setItem("view", next);
+    setView(next);
+  };
+  return [view, change] as const;
+}
+
+export function ViewToggle({ view, onChange }: { view: View; onChange: (view: View) => void }) {
+  return (
+    <div className="view-toggle" role="group" aria-label="Tampilan daftar">
+      <button type="button" aria-pressed={view === "card"} onClick={() => onChange("card")}>
+        <LayoutGrid size={18} aria-hidden="true" />
+        Card
+      </button>
+      <button type="button" aria-pressed={view === "table"} onClick={() => onChange("table")}>
+        <Table2 size={18} aria-hidden="true" />
+        Tabel
+      </button>
+    </div>
+  );
+}
+
+/** One page of a list. Going to another month or filter (`resetKey`) starts at page one. */
+export function usePager<Item>(items: Item[], size: number, resetKey: string | number = "") {
+  const [state, setState] = useState({ key: resetKey, page: 0 });
+  const pages = Math.max(1, Math.ceil(items.length / size));
+  const page = Math.min(state.key === resetKey ? state.page : 0, pages - 1);
+  return {
+    shown: items.slice(page * size, (page + 1) * size),
+    page,
+    pages,
+    go: (next: number) => setState({ key: resetKey, page: next }),
+  };
+}
+
+export function Pager({ page, pages, go }: { page: number; pages: number; go: (page: number) => void }) {
+  if (pages === 1) return null;
+  return (
+    <nav className="pager" aria-label="Halaman daftar">
+      <button
+        type="button"
+        className="icon-button"
+        aria-label="Halaman sebelumnya"
+        disabled={page === 0}
+        onClick={() => go(page - 1)}
+      >
+        <ChevronLeft size={20} aria-hidden="true" />
+      </button>
+      <span aria-live="polite">
+        {page + 1} dari {pages}
+      </span>
+      <button
+        type="button"
+        className="icon-button"
+        aria-label="Halaman selanjutnya"
+        disabled={page === pages - 1}
+        onClick={() => go(page + 1)}
+      >
+        <ChevronRight size={20} aria-hidden="true" />
+      </button>
+    </nav>
   );
 }

@@ -64,13 +64,13 @@ def recommend(history: list[MonthFigures], current_month: str) -> dict:
     in_progress = selected.month >= current_month
     items = []
 
-    for category_id in sorted(selected.budgets.keys() | selected.spent.keys()):
-        budget = selected.budgets.get(category_id, 0)
-        spent = selected.spent.get(category_id, 0)
+    for pocket_id in sorted(selected.budgets.keys() | selected.spent.keys()):
+        budget = selected.budgets.get(pocket_id, 0)
+        spent = selected.spent.get(pocket_id, 0)
         past = [
-            m.spent.get(category_id, 0)
+            m.spent.get(pocket_id, 0)
             for m in finished
-            if category_id in m.budgets or category_id in m.spent
+            if pocket_id in m.budgets or pocket_id in m.spent
         ]
         average = sum(past) // len(past) if past else None
         need = budget if average is None else average
@@ -99,7 +99,7 @@ def recommend(history: list[MonthFigures], current_month: str) -> dict:
             )
         items.append(
             {
-                "category_id": category_id,
+                "pocket_id": pocket_id,
                 "budget": budget,
                 "suggested": suggested,
                 "action": action,
