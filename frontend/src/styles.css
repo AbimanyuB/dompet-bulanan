@@ -27,6 +27,7 @@
   --reserved: oklch(0.86 0.016 var(--h));
   --on-series: #14201b;
   --shadow: 0 12px 40px rgb(36 51 45 / 0.16);
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%235c6662' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   --peach: #fcdccb;
   --mint: #cfeadd;
   --sky: #d2e4f8;
@@ -59,6 +60,7 @@
   --reserved: oklch(0.45 0.022 var(--h));
   --on-series: #0f1714;
   --shadow: 0 12px 40px rgb(0 0 0 / 0.5);
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23aeb8b3' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   --peach: #5b4034;
   --mint: #2f5246;
   --sky: #33495f;
@@ -516,6 +518,13 @@ input:not([type="radio"]), select {
   border: 1px solid color-mix(in srgb, var(--muted) 70%, var(--surface));
   border-radius: 12px;
   background: var(--surface);
+}
+/* The browser's own arrow sits against the edge; this one matches the text's inset. */
+select {
+  appearance: none;
+  padding-right: 42px;
+  background: var(--surface) var(--chevron) right 14px center / 18px no-repeat;
+  text-overflow: ellipsis;
 }
 ::placeholder { color: var(--muted); opacity: 1; }
 .money { position: relative; display: block; }
