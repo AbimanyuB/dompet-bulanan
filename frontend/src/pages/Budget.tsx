@@ -1,4 +1,4 @@
-import { CalendarClock, Copy, Pencil, Plus, Shapes, TriangleAlert } from "lucide-react";
+import { CalendarClock, CircleCheck, Copy, Pencil, Plus, Shapes, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import {
   api, useMonth, useSave, type BudgetItem, type Category, type MonthData, type Pending, type Pocket, type Transaction,
@@ -44,6 +44,8 @@ export function Budget(props: {
     api(`/months/${shiftMonth(target, -1)}/duplicate`, "POST", { target }),
   );
 
+  const previousData = useMonth(previous).data;
+
   const data = query.data;
   // `pockets` is already in display order: by category, then by name.
   const rows = pockets.flatMap<Row>((pocket) => {
@@ -57,6 +59,9 @@ export function Budget(props: {
 
   const left = data.total_budget - data.total_spent;
   const hasBudget = rows.some((row) => row.budgeted);
+  // Unknown until the previous month has loaded, so neither suggestion flashes by.
+  const copyable =
+    previousData?.month === previous ? previousData.items.some((item) => item.budgeted) : null;
   const detailRow = rows.find((row) => row.pocket_id === detailId);
   const showDetail = (row: Row) => setDetailId(row.pocket_id);
 
@@ -66,10 +71,7 @@ export function Budget(props: {
 
       <section className="summary" aria-label="Ringkasan">
         <div className="summary-main">
-          <p>
-            {left < 0 ? "Lewat budget" : "Sisa budget"}
-            {!data.start.endsWith("-01") && `, ${dayShort(data.start)} sampai ${dayShort(data.end)}`}
-          </p>
+          <p>{left < 0 ? "Lewat budget" : "Sisa budget"}</p>
           <strong className="hero-figure">{rupiah(Math.abs(left))}</strong>
           <Meter spent={data.total_spent} budget={data.total_budget} label="Budget terpakai" />
           <p>
@@ -109,11 +111,13 @@ export function Budget(props: {
         </dl>
       </section>
 
+      {copyable === false && data.current && <FirstSteps data={data} onOpen={setOpen} />}
       <DueExpenses data={data} pockets={pockets} onOpen={setOpen} />
       {data.current && <Warnings data={data} rows={rows} onPick={showDetail} />}
 
       <div className="section-head">
         <h2>Kantong</h2>
+        {rows.length > 0 && <ViewToggle view={view} onChange={setView} />}
         <div>
           <button type="button" className="button" onClick={() => setOpen({ kind: "categories" })}>
             <Shapes size={18} aria-hidden="true" />
@@ -137,7 +141,13 @@ export function Budget(props: {
         </div>
       </div>
 
-      {!hasBudget && (
+      {!hasBudget && copyable === false && !data.current && (
+        <div className="empty">
+          <h3>Belum ada kantong untuk {monthName(month)}</h3>
+          <p>Tekan + Kantong untuk mulai membagi budget bulan ini.</p>
+        </div>
+      )}
+      {!hasBudget && copyable && (
         <div className="empty">
           <h3>Belum ada kantong untuk {monthName(month)}</h3>
           <p>Salin rencana bulan lalu supaya tidak mengisi dari awal, atau buat satu per satu.</p>
@@ -154,7 +164,6 @@ export function Budget(props: {
         </div>
       )}
 
-      {rows.length > 0 && <ViewToggle view={view} onChange={setView} />}
       {rows.length > 0 &&
         (view === "card" ? (
           <ul className="card-list">
@@ -323,6 +332,65 @@ function pace(data: MonthData, pocketId: number, remaining: number): string | nu
   return days > 7
     ? `Aman ${rupiah(amount)} per minggu`
     : `Aman ${rupiah(amount)} sampai ${dayShort(data.end)}`;
+}
+
+/** Shown while there is no earlier month to build on, until each step is done once. */
+function FirstSteps({ data, onOpen }: { data: MonthData; onOpen: (dialog: Open) => void }) {
+  const pocket = data.items.find((item) => item.budgeted);
+  const steps: { label: string; hint: string; done: boolean; open: Open | null }[] = [
+    {
+      label: "Isi pemasukan",
+      hint: "Gaji dan uang lain yang masuk bulan ini.",
+      done: data.income > 0,
+      open: { kind: "income" },
+    },
+    {
+      label: "Buat kantong",
+      hint: "Misalnya Masak mingguan di kategori Makan & minum.",
+      done: !!pocket,
+      open: { kind: "add" },
+    },
+    {
+      label: "Catat pengeluaran pertama",
+      hint: "Sisa kantongnya langsung berkurang.",
+      done: data.transactions.length > 0,
+      open: pocket ? { kind: "spend", pocketId: pocket.pocket_id } : null,
+    },
+  ];
+  const next = steps.find((step) => !step.done);
+  if (!next) return null;
+  return (
+    <section className="notice" aria-labelledby="first-steps">
+      <h2 id="first-steps">Mulai dalam 3 langkah</h2>
+      <ol className="steps">
+        {steps.map((step, index) => (
+          <li key={step.label} data-done={step.done || undefined}>
+            {step.done ? (
+              <CircleCheck size={24} aria-hidden="true" />
+            ) : (
+              <span className="step-number" aria-hidden="true">
+                {index + 1}
+              </span>
+            )}
+            <span>
+              <strong>{step.label}</strong>
+              {step.done ? <small>Selesai</small> : <small>{step.hint}</small>}
+            </span>
+            {step === next && step.open && (
+              <button
+                type="button"
+                className="button primary"
+                aria-label={step.label}
+                onClick={() => step.open && onOpen(step.open)}
+              >
+                Mulai
+              </button>
+            )}
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
 }
 
 function DueExpenses(props: {

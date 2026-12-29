@@ -1,7 +1,7 @@
 import { ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
 import { useState } from "react";
 import { api, usePayday, useSave } from "./api";
-import { dayShort, monthName, monthOf, monthStart, shiftMonth, today } from "./format";
+import { dayShort, monthEnd, monthName, monthOf, monthStart, shiftMonth, today } from "./format";
 import { DaySelect } from "./RecurringDialog";
 import { Dialog, ErrorText, Field, Form } from "./ui";
 
@@ -14,6 +14,7 @@ export function MonthPicker(props: { month: string; onChange: (month: string) =>
   const { month, onChange } = props;
   const [open, setOpen] = useState(false);
   const [settingPayday, setSettingPayday] = useState(false);
+  const payday = usePayday();
   return (
     <div className="month-switch">
       <button
@@ -32,7 +33,14 @@ export function MonthPicker(props: { month: string; onChange: (month: string) =>
         onClick={() => setOpen(true)}
       >
         <span className="visually-hidden">Pilih bulan, sekarang </span>
-        <span aria-live="polite">{monthName(month)}</span>
+        <span aria-live="polite">
+          {monthName(month)}
+          {payday !== 1 && (
+            <small>
+              {dayShort(monthStart(month, payday))} sampai {dayShort(monthEnd(month, payday))}
+            </small>
+          )}
+        </span>
         <ChevronDown size={16} aria-hidden="true" />
       </button>
       <button
