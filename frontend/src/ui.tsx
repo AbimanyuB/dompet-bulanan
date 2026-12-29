@@ -271,11 +271,11 @@ export function ViewToggle({ view, onChange }: { view: View; onChange: (view: Vi
     <div className="view-toggle" role="group" aria-label="Tampilan daftar">
       <button type="button" aria-pressed={view === "card"} onClick={() => onChange("card")}>
         <LayoutGrid size={18} aria-hidden="true" />
-        Card
+        <span>Card</span>
       </button>
       <button type="button" aria-pressed={view === "table"} onClick={() => onChange("table")}>
         <Table2 size={18} aria-hidden="true" />
-        Tabel
+        <span>Tabel</span>
       </button>
     </div>
   );

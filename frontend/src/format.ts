@@ -19,12 +19,11 @@ export const dayName = (date: string) =>
 export const dayShort = (date: string) =>
   toDate(date).toLocaleDateString("id-ID", { day: "numeric", month: "short" });
 
-export function today(): string {
-  const now = new Date();
-  return [now.getFullYear(), now.getMonth() + 1, now.getDate()]
+const isoDate = (date: Date) =>
+  [date.getFullYear(), date.getMonth() + 1, date.getDate()]
     .map((part) => String(part).padStart(2, "0"))
     .join("-");
-}
+export const today = () => isoDate(new Date());
 
 export function shiftMonth(month: string, offset: number): string {
   const [year = 0, number = 1] = month.split("-").map(Number);
@@ -35,6 +34,13 @@ export function shiftMonth(month: string, offset: number): string {
 /** First day of a budget month. After the 15th, payday belongs to the month that follows it. */
 export const monthStart = (month: string, payday: number) =>
   `${payday <= 15 ? month : shiftMonth(month, -1)}-${String(payday).padStart(2, "0")}`;
+
+/** The day before the next budget month starts. */
+export function monthEnd(month: string, payday: number): string {
+  const day = toDate(monthStart(shiftMonth(month, 1), payday));
+  day.setDate(day.getDate() - 1);
+  return isoDate(day);
+}
 
 /** The budget month a date belongs to; the same rule as `month_of` in the backend. */
 export function monthOf(date: string, payday: number): string {
