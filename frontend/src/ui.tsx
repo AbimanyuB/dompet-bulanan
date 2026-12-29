@@ -64,6 +64,38 @@ export function Meter({ spent, budget, label }: { spent: number; budget: number;
   );
 }
 
+/**
+ * A phone keyboard covers the bottom of the page without resizing it. Lift the dialog above
+ * it, and bring the field being filled in into view.
+ */
+function keepAboveKeyboard(dialog: HTMLDialogElement): () => void {
+  const screen = window.visualViewport;
+  if (!screen) return () => {};
+  let covered = 0;
+  const showField = () => {
+    const field = document.activeElement;
+    if (covered > 0 && field?.matches("input, select") && dialog.contains(field))
+      (field.closest(".field") ?? field).scrollIntoView({ block: "center" });
+  };
+  const fit = () => {
+    if (screen.scale > 1.01) return; // zoomed in by hand, not a keyboard
+    const page = document.documentElement.clientHeight;
+    covered = Math.max(0, Math.round(page - screen.height - screen.offsetTop));
+    dialog.style.setProperty("--covered", `${covered}px`);
+    dialog.style.setProperty("--visible", `${Math.round(screen.height)}px`);
+    showField();
+  };
+  fit();
+  screen.addEventListener("resize", fit);
+  screen.addEventListener("scroll", fit);
+  dialog.addEventListener("focusin", showField);
+  return () => {
+    screen.removeEventListener("resize", fit);
+    screen.removeEventListener("scroll", fit);
+    dialog.removeEventListener("focusin", showField);
+  };
+}
+
 export function Dialog({
   title,
   busy,
@@ -85,7 +117,11 @@ export function Dialog({
     const dialog = ref.current!;
     dialog.showModal();
     dialog.querySelector<HTMLElement>("[data-autofocus]")?.focus();
-    return () => dialog.close();
+    const stopFitting = keepAboveKeyboard(dialog);
+    return () => {
+      stopFitting();
+      dialog.close();
+    };
   }, []);
   return (
     <dialog
