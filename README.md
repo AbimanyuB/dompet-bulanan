@@ -31,7 +31,7 @@ Aplikasi budgeting bulanan untuk dipakai bersama di desktop dan mobile. Bagi uan
 - **Analitik bulanan**: total budget, pengeluaran, uang yang bisa ditabung, tren enam bulan, dan pengeluaran per kategori.
 - **Rekomendasi bulan depan**: saran naik, turun, atau tetap untuk tiap kantong, lengkap dengan alasannya, dan bisa langsung dipakai sebagai budget bulan depan.
 - **Login Google** yang hanya menerima akun terdaftar. Semua akun terdaftar melihat dan mengubah data yang sama.
-- **Bisa dipasang di layar utama HP**, dengan pintasan untuk langsung mencatat pengeluaran.
+- **Bisa dipasang di layar utama HP**, dengan petunjuk untuk iPhone dan Android, dan pintasan untuk langsung mencatat pengeluaran.
 - **Tema**: mode terang dan gelap, dengan lima pilihan warna pastel.
 
 ![Halaman tabungan](docs/screenshots/savings.png)
