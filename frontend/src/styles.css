@@ -289,6 +289,9 @@ a.button:hover, .button:hover:enabled { background: var(--sunken); }
 .notice h2 svg { flex: none; color: var(--accent); }
 .notice .mini-list { width: 100%; }
 .notice .mini-list small { display: block; }
+.notice.install { grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; padding: 8px 4px 8px 20px; }
+.install > svg { color: var(--accent); }
+.install > p { font-size: 0.875rem; line-height: 1.35; }
 .steps { display: grid; gap: 4px; width: 100%; margin: 0; padding: 0; list-style: none; }
 .steps li { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 12px; align-items: center; min-height: 56px; }
 .steps li > svg, .step-number { justify-self: center; }

@@ -7,6 +7,7 @@ import {
   CategoriesDialog, DuplicateDialog, IncomeDialog, PocketDialog, RemovePocketDialog, TransactionDialog,
 } from "../dialogs";
 import { dayShort, daysUntil, monthName, percent, rupiah, shiftMonth, today } from "../format";
+import { InstallHint } from "../InstallHint";
 import { TransferDialog } from "../TransferDialog";
 import {
   CategoryIcon, Dialog, ErrorText, Meter, Pager, PageState, usePager, useView, ViewToggle,
@@ -132,6 +133,7 @@ export function Budget(props: {
         </dl>
       </section>
 
+      <InstallHint />
       {copyable === false && data.current && <FirstSteps data={data} onOpen={setOpen} />}
       <DueExpenses data={data} pockets={pockets} onOpen={setOpen} />
       {data.current && <Warnings data={data} rows={rows} onPick={showDetail} />}
