@@ -24,7 +24,8 @@ Aplikasi budgeting bulanan untuk dipakai bersama di desktop dan mobile. Bagi uan
 - **Pengeluaran rutin**: sewa, wifi, atau langganan ditawarkan untuk dicatat saat tanggalnya tiba, satu per satu atau sekaligus.
 - **Periode gajian**: bulan bisa dimulai pada tanggal gajian, bukan selalu tanggal 1.
 - **Sumber pemasukan**: beberapa pemasukan per bulan, misalnya dua gaji dan bonus.
-- **Tampilan card atau tabel** untuk semua daftar, dengan detail di popup dan pagination.
+- **Tampilan card atau tabel** untuk semua daftar, dengan detail di popup.
+- **Cari dan saring kantong** berdasarkan nama, kategori, atau kondisinya: lewat budget, hampir habis, atau belum dipakai.
 - **Transaksi**: catat, ubah, hapus, dan saring pengeluaran per kategori atau kantong, lengkap dengan siapa yang mencatat. Pencarian mencakup semua bulan, dan tiap bulan bisa diunduh sebagai Excel.
 - **Duplikat budget**: salin pemasukan dan semua kantong ke bulan lain. Transaksi tidak ikut, dan bulan yang sudah terisi hanya ditimpa setelah dikonfirmasi.
 - **Analitik bulanan**: total budget, pengeluaran, uang yang bisa ditabung, tren enam bulan, dan pengeluaran per kategori.
