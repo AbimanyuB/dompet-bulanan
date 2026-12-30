@@ -20,6 +20,24 @@ type Open =
   | { kind: "pending"; pending: Pending }
   | { kind: "transaction"; transaction: Transaction };
 
+const CONDITIONS: Record<string, { label: string; test: (row: Row) => boolean }> = {
+  over: { label: "Lewat budget", test: (row) => row.remaining < 0 },
+  low: {
+    label: "Sisa 15% atau kurang",
+    test: (row) => row.budget > 0 && row.remaining >= 0 && row.spent >= row.budget * 0.85,
+  },
+  unused: { label: "Belum dipakai", test: (row) => row.spent === 0 },
+};
+
+/** The filter is "" for everything, a key of CONDITIONS, or "c3" for a category. */
+function matches(row: Row, text: string, filter: string): boolean {
+  const { name, category } = row.pocket;
+  return (
+    `${name} ${category.name}`.toLowerCase().includes(text.trim().toLowerCase()) &&
+    (!filter || (CONDITIONS[filter]?.test(row) ?? filter === `c${category.id}`))
+  );
+}
+
 export function Budget(props: {
   month: string;
   setMonth: (month: string) => void;
@@ -29,6 +47,8 @@ export function Budget(props: {
   const { month, categories, pockets } = props;
   const query = useMonth(month);
   const [view, setView] = useView();
+  const [text, setText] = useState("");
+  const [filter, setFilter] = useState("");
   const [open, setOpen] = useState<Open | null>(null);
   const [detailId, setDetailId] = useState<number | null>(null);
   // Browser Back must not carry an open dialog, and what was typed, to another month.
@@ -54,7 +74,8 @@ export function Budget(props: {
     const remaining = item.budget - item.spent;
     return [{ ...item, pocket, remaining, pace: pace(data, pocket.id, remaining) }];
   });
-  const pager = usePager(rows, 12, month);
+  const shown = rows.filter((row) => matches(row, text, filter));
+  const finding = text.trim() !== "" || filter !== "";
   if (!data) return <PageState error={query.error} retry={() => query.refetch()} />;
 
   const left = data.total_budget - data.total_spent;
@@ -164,76 +185,131 @@ export function Budget(props: {
         </div>
       )}
 
-      {rows.length > 0 &&
-        (view === "card" ? (
-          <ul className="card-list">
-            {pager.shown.map((row) => (
-              <li key={row.pocket_id}>
-                <button type="button" className="item-card" onClick={() => showDetail(row)}>
-                  <CategoryIcon category={row.pocket.category} />
-                  <span className="item-name">
-                    <strong>{row.pocket.name}</strong>
-                    <small>{row.pocket.category.name}</small>
-                  </span>
-                  <Remaining row={row} />
-                  <Meter
-                    spent={row.spent}
-                    budget={row.budget}
-                    label={`${row.pocket.name} terpakai`}
-                  />
-                  <small className="wide">
-                    {usage(row)}
-                    {row.pace && (
-                      <>
-                        <br />
-                        {row.pace}
-                      </>
-                    )}
-                  </small>
-                </button>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <div className="list-table">
-            <table>
-              <thead>
-                <tr>
-                  <th scope="col">Kantong</th>
-                  <th scope="col" className="text extra">Kategori</th>
-                  <th scope="col" className="extra">Budget</th>
-                  <th scope="col">Terpakai</th>
-                  <th scope="col">Sisa</th>
-                  <th scope="col" className="extra">Pemakaian</th>
-                </tr>
-              </thead>
-              <tbody>
-                {pager.shown.map((row) => (
-                  <tr key={row.pocket_id}>
-                    <td>
-                      <button type="button" className="row-button" onClick={() => showDetail(row)}>
-                        {row.pocket.name}
-                        <small className="brief">{row.pocket.category.name}</small>
-                      </button>
-                    </td>
-                    <td className="text extra">{row.pocket.category.name}</td>
-                    <td className="extra">{row.budgeted ? rupiah(row.budget) : "Tanpa budget"}</td>
-                    <td>{rupiah(row.spent)}</td>
-                    <td data-over={row.remaining < 0 || undefined}>{rupiah(row.remaining)}</td>
-                    <td className="extra">
+      {rows.length > 0 && (
+        <section className="pocket-list" aria-label="Daftar kantong" data-finding={finding || undefined}>
+          <div className="filters pocket-filters">
+            <label>
+              <span className="visually-hidden">Cari kantong atau kategori</span>
+              <input
+                type="search"
+                maxLength={60}
+                placeholder="Cari kantong"
+                value={text}
+                onChange={(event) => setText(event.target.value)}
+                // Leaves room for the results above a phone keyboard.
+                onFocus={(event) => event.target.closest(".pocket-list")?.scrollIntoView()}
+              />
+            </label>
+            <label className="filter">
+              <span className="visually-hidden">Saring kantong</span>
+              <select value={filter} onChange={(event) => setFilter(event.target.value)}>
+                <option value="">Semua</option>
+                <optgroup label="Kondisi">
+                  {Object.entries(CONDITIONS).map(([key, { label }]) => (
+                    <option key={key} value={key}>
+                      {label}
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label="Kategori">
+                  {categories.map((category) => (
+                    <option key={category.id} value={`c${category.id}`}>
+                      {category.name}
+                    </option>
+                  ))}
+                </optgroup>
+              </select>
+            </label>
+            <p className="note" role="status">
+              {finding && `${shown.length} dari ${rows.length} kantong`}
+            </p>
+          </div>
+          {shown.length === 0 && (
+            <div className="empty">
+              <h3>Tidak ada kantong yang cocok</h3>
+              <button
+                type="button"
+                className="button"
+                onClick={() => {
+                  setText("");
+                  setFilter("");
+                }}
+              >
+                Tampilkan semua kantong
+              </button>
+            </div>
+          )}
+          {shown.length > 0 &&
+            (view === "card" ? (
+              <ul className="card-list">
+                {shown.map((row) => (
+                  <li key={row.pocket_id}>
+                    <button type="button" className="item-card" onClick={() => showDetail(row)}>
+                      <CategoryIcon category={row.pocket.category} />
+                      <span className="item-name">
+                        <strong>{row.pocket.name}</strong>
+                        <small>{row.pocket.category.name}</small>
+                      </span>
+                      <Remaining row={row} />
                       <Meter
                         spent={row.spent}
                         budget={row.budget}
                         label={`${row.pocket.name} terpakai`}
                       />
-                    </td>
-                  </tr>
+                      <small className="wide">
+                        {usage(row)}
+                        {row.pace && (
+                          <>
+                            <br />
+                            {row.pace}
+                          </>
+                        )}
+                      </small>
+                    </button>
+                  </li>
                 ))}
-              </tbody>
-            </table>
-          </div>
-        ))}
-      <Pager {...pager} />
+              </ul>
+            ) : (
+              <div className="list-table">
+                <table>
+                  <thead>
+                    <tr>
+                      <th scope="col">Kantong</th>
+                      <th scope="col" className="text extra">Kategori</th>
+                      <th scope="col" className="extra">Budget</th>
+                      <th scope="col">Terpakai</th>
+                      <th scope="col">Sisa</th>
+                      <th scope="col" className="extra">Pemakaian</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {shown.map((row) => (
+                      <tr key={row.pocket_id}>
+                        <td>
+                          <button type="button" className="row-button" onClick={() => showDetail(row)}>
+                            {row.pocket.name}
+                            <small className="brief">{row.pocket.category.name}</small>
+                          </button>
+                        </td>
+                        <td className="text extra">{row.pocket.category.name}</td>
+                        <td className="extra">{row.budgeted ? rupiah(row.budget) : "Tanpa budget"}</td>
+                        <td>{rupiah(row.spent)}</td>
+                        <td data-over={row.remaining < 0 || undefined}>{rupiah(row.remaining)}</td>
+                        <td className="extra">
+                          <Meter
+                            spent={row.spent}
+                            budget={row.budget}
+                            label={`${row.pocket.name} terpakai`}
+                          />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ))}
+        </section>
+      )}
 
       {detailRow && (
         <PocketDetail
